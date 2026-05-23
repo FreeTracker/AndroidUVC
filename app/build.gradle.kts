@@ -1,4 +1,6 @@
 import java.util.zip.GZIPOutputStream
+import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.RelativePath
 
 plugins {
     alias(libs.plugins.android.application)
@@ -14,12 +16,11 @@ android {
 
     defaultConfig {
         applicationId = "net.d7z.net.oss.uvc"
-        minSdk = 24
+        minSdk = 23
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
                 // 关键：libusb 需要特定的 C 标志
@@ -67,12 +68,15 @@ android {
         compose = true
     }
 
-    sourceSets.getByName("main").res.setSrcDirs(
-        listOf(
-            "src/main/res",
-            layout.buildDirectory.dir("generated/res/bundledLicenses").get().asFile
-        )
-    )
+    sourceSets.getByName("main").res.directories.apply {
+        clear()
+        add("src/main/res")
+        add(layout.buildDirectory.dir("generated/res/bundledLicenses").get().asFile.path)
+    }
+    sourceSets.getByName("debug").jniLibs.directories.apply {
+        clear()
+        add(layout.buildDirectory.dir("generated/jniLibs/debug").get().asFile.path)
+    }
 }
 
 aboutLibraries {
@@ -115,8 +119,47 @@ val generateBundledLicenseResources by tasks.registering {
     }
 }
 
+val syncDebugNativeLibraries by tasks.registering {
+    val cxxDebugDir = layout.buildDirectory.dir("intermediates/cxx/Debug")
+    val outputDir = layout.buildDirectory.dir("generated/jniLibs/debug")
+
+    dependsOn("externalNativeBuildDebug")
+    inputs.dir(cxxDebugDir)
+    outputs.dir(outputDir)
+
+    doLast {
+        val sourceRoot = cxxDebugDir.get().asFile
+        val targetRoot = outputDir.get().asFile
+        if (!sourceRoot.exists()) {
+            throw GradleException("Missing CMake debug output: $sourceRoot")
+        }
+        delete(targetRoot)
+        copy {
+            from(sourceRoot)
+            include("**/obj/*/*.so")
+            includeEmptyDirs = false
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+            eachFile {
+                val objIndex = relativePath.segments.indexOf("obj")
+                if (objIndex >= 0 && objIndex + 2 < relativePath.segments.size) {
+                    relativePath = RelativePath(true, relativePath.segments[objIndex + 1], relativePath.segments.last())
+                }
+            }
+            into(targetRoot)
+        }
+    }
+}
+
 tasks.named("preBuild").configure {
     dependsOn(generateBundledLicenseResources)
+}
+
+tasks.matching {
+    it.name == "mergeDebugJniLibFolders" ||
+        it.name == "mergeDebugNativeLibs" ||
+        it.name == "stripDebugDebugSymbols"
+}.configureEach {
+    dependsOn(syncDebugNativeLibraries)
 }
 
 dependencies {
@@ -135,7 +178,4 @@ dependencies {
     implementation(libs.material)
     implementation(libs.nanohttpd)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
 }

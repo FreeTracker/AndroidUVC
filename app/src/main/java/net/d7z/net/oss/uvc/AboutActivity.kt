@@ -14,7 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.d7z.net.oss.uvc.ui.screen.AboutNoticePayloads
 import net.d7z.net.oss.uvc.ui.screen.AboutScreen
-import net.d7z.net.oss.uvc.ui.theme.UvcComposeTheme
+import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 import java.util.zip.GZIPInputStream
 
 class AboutActivity : AppCompatActivity() {
@@ -22,7 +22,7 @@ class AboutActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            UvcComposeTheme {
+            CameraComposeTheme {
                 AboutRoute(
                     onBack = ::finish,
                     onOpenRepository = { openExternalUrl(getString(R.string.about_project_repository_url)) },

@@ -24,46 +24,52 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import net.d7z.net.oss.uvc.ui.model.BuiltInControlsUi
+import net.d7z.net.oss.uvc.ui.model.BulkStreamAction
 import net.d7z.net.oss.uvc.ui.model.CameraDetailUi
 import net.d7z.net.oss.uvc.ui.model.CameraNavItem
+import net.d7z.net.oss.uvc.ui.model.CameraSourceType
 import net.d7z.net.oss.uvc.ui.model.CameraUiStatus
-import net.d7z.net.oss.uvc.ui.model.BulkStreamAction
 import net.d7z.net.oss.uvc.ui.model.Destination
 import net.d7z.net.oss.uvc.ui.model.MainUiCallbacks
 import net.d7z.net.oss.uvc.ui.model.MainUiState
 import net.d7z.net.oss.uvc.ui.screen.MainScreen
-import net.d7z.net.oss.uvc.ui.theme.UvcComposeTheme
+import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Collections
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.collections.map
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
-
     private val actionUsbPermission = "net.d7z.net.oss.uvc.USB_PERMISSION"
-
     private var uvcService: UvcStreamingService? = null
     private var isBound = false
-    private var selectedDeviceName: String? = null
+    private var selectedStreamKey: String? = null
     private var uiState by mutableStateOf(MainUiState())
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val detailExecutor = Executors.newSingleThreadExecutor()
+    private val isActivityAlive = AtomicBoolean(true)
     private val detailRequestToken = AtomicInteger(0)
+    private val previewDecodeBusy = AtomicBoolean(false)
     private val requestingPermissions = mutableSetOf<String>()
     private val permissionCooldowns = mutableMapOf<String, Long>()
-    private val cooldownMs = 10_000L
     private val logLines = mutableListOf<String>()
     private var bulkStreamAction: BulkStreamAction? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val binder = service as UvcStreamingService.LocalBinder
-            uvcService = binder.getService()
+            uvcService = (service as UvcStreamingService.LocalBinder).getService()
             isBound = true
             setupServiceListeners()
+            uvcService?.setFilterBuiltInCameras(uiState.filterBuiltInCameras)
             mainHandler.postDelayed({ refreshDeviceList() }, 300)
         }
 
@@ -77,8 +83,9 @@ class MainActivity : AppCompatActivity() {
 
     private val uiUpdater = object : Runnable {
         override fun run() {
+            if (!isActivityAlive.get()) return
             updateUiSnapshot()
-            mainHandler.postDelayed(this, 1000)
+            if (isActivityAlive.get()) mainHandler.postDelayed(this, 1000)
         }
     }
 
@@ -90,14 +97,39 @@ class MainActivity : AppCompatActivity() {
         onStopAllStreaming = { stopAllStreaming() },
         onSelectHome = { selectHome() },
         onSelectCamera = { selectCamera(it) },
-        onApplyPort = { applyHttpPort() },
-        onPortChanged = { value ->
-            uiState = uiState.copy(currentPortText = value.filter(Char::isDigit).take(5))
-        },
+        onApplyPort = { value -> applyHttpPort(value) },
+        onFilterBuiltInCamerasChanged = { enabled -> setFilterBuiltInCameras(enabled) },
         onTogglePreview = { enabled -> setPreviewEnabled(enabled) },
-        onResolutionSelected = { index -> updateResolutionSelection(index) },
-        onFpsSelected = { index -> updateFpsSelection(index) },
+        onResolutionSelected = { updateResolutionSelection(it) },
+        onFpsSelected = { updateFpsSelection(it) },
         onToggleStreaming = { toggleStreaming() },
+        onBuiltInEncodeModeSelected = { updateBuiltInEncodeMode(it) },
+        onBuiltInFocusDistanceChanged = { value ->
+            updateBuiltInSettings { settings, session ->
+                settings.copy(
+                    focusDistance = if (value <= 0.01f) 0f else value.coerceIn(
+                        0f,
+                        session.capabilities.maxFocusDistance
+                    )
+                )
+            }
+        },
+        onBuiltInExposureCompChanged = { value ->
+            updateBuiltInSettings { settings, _ ->
+                settings.copy(
+                    exposureCompensation = value.roundToInt()
+                )
+            }
+        },
+        onBuiltInAwbChanged = { enabled -> updateBuiltInSettings { settings, _ -> settings.copy(awbEnabled = enabled) } },
+        onBuiltInZoomChanged = { value ->
+            updateBuiltInSettings { settings, _ ->
+                settings.copy(
+                    zoomRatio = value
+                )
+            }
+        },
+        onBuiltInTorchChanged = { enabled -> updateBuiltInSettings { settings, _ -> settings.copy(torchEnabled = enabled) } },
         onClearLogs = {
             logLines.clear()
             updateUiSnapshot()
@@ -108,10 +140,15 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val prefs = getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
-        uiState = uiState.copy(currentPortText = prefs.getInt("http_port", 8080).toString())
-
+        uiState = uiState.copy(
+            currentPortText = prefs.getInt(
+                "http_port",
+                8080
+            ).toString(),
+            filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true)
+        )
         setContent {
-            UvcComposeTheme {
+            CameraComposeTheme {
                 MainScreen(state = uiState, callbacks = callbacks)
             }
         }
@@ -129,118 +166,76 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupServiceListeners() {
-        uvcService?.onLogMessage = { msg -> logToUI(msg) }
-        uvcService?.onSessionCreatedListener = { session ->
+        val service = uvcService ?: return
+        service.onLogMessage = { logToUI(it) }
+        service.onSessionCreatedListener = { session ->
             runOnUiThread {
-                if (selectedDeviceName == session.device.deviceName &&
-                    uiState.currentDestination is Destination.Camera
-                ) {
-                    uiState = uiState.copy(currentDestination = Destination.Camera(session.device.deviceName))
-                    requestCameraDetailRefresh(session.device.deviceName, showLoading = false)
+                if (!isActivityAlive.get()) return@runOnUiThread
+                if (selectedStreamKey == uvcStreamKey(session.device.deviceName)) {
+                    requestCameraDetailRefresh(selectedStreamKey.orEmpty(), showLoading = false)
                 }
                 updateUiSnapshot()
             }
         }
-        uvcService?.onSessionsChangedListener = {
+        service.onSessionsChangedListener = {
             runOnUiThread {
+                if (!isActivityAlive.get()) return@runOnUiThread
                 updateUiSnapshot()
-                (uiState.currentDestination as? Destination.Camera)?.deviceName?.let { deviceName ->
-                    if (!uiState.isCameraDetailLoading) {
-                        requestCameraDetailRefresh(deviceName)
-                    }
+                (uiState.currentDestination as? Destination.Camera)?.streamKey?.let { key ->
+                    if (!uiState.isCameraDetailLoading) requestCameraDetailRefresh(key)
                 }
             }
         }
-        uvcService?.onFrameUpdateListener = { fd, size ->
-            val session = uvcService?.sessionsByFd?.get(fd)
-            val previewTarget = selectedDeviceName
-            val showingCameraPage = uiState.currentDestination is Destination.Camera
-            if (
-                session != null &&
-                showingCameraPage &&
-                session.device.deviceName == previewTarget &&
-                session.isPreviewEnabled
-            ) {
-                if (session.isDecoding.compareAndSet(false, true)) {
-                    val data = synchronized(session.stateLock) {
-                        if (session.previewBuffer.size != size) {
-                            session.previewBuffer = ByteArray(size)
+        service.onUvcFrameUpdateListener = { fd, bytes ->
+            val session = service.sessionsByFd[fd]
+            if (session != null) {
+                val key = uvcStreamKey(session.device.deviceName)
+                if (selectedStreamKey == key && session.isPreviewEnabled) decodePreview(key, bytes)
+            }
+        }
+    }
+
+    private fun decodePreview(streamKey: String, bytes: ByteArray) {
+        if (!isActivityAlive.get() || !previewDecodeBusy.compareAndSet(false, true) || decodeExecutor.isShutdown) return
+        try {
+            decodeExecutor.execute {
+                try {
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    var sampleSize = 1
+                    val halfHeight = options.outHeight / 2
+                    val halfWidth = options.outWidth / 2
+                    while (halfHeight / sampleSize >= 720 && halfWidth / sampleSize >= 1280) {
+                        sampleSize *= 2
+                    }
+                    options.inSampleSize = sampleSize
+                    options.inJustDecodeBounds = false
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    runOnUiThread {
+                        if (
+                            isActivityAlive.get() &&
+                            selectedStreamKey == streamKey &&
+                            uiState.currentDestination == Destination.Camera(streamKey)
+                        ) {
+                            uiState = uiState.copy(previewBitmap = bitmap)
                         }
-                        session.previewBuffer
                     }
-                    uvcService?.lockBuffer(fd)
-                    try {
-                        session.buffer.rewind()
-                        session.buffer.get(data, 0, size)
-                    } finally {
-                        uvcService?.unlockBuffer(fd)
-                    }
-                    if (!decodeExecutor.isShutdown) {
-                        decodeExecutor.execute {
-                            try {
-                                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                BitmapFactory.decodeByteArray(data, 0, size, options)
-                                options.inSampleSize = calculateInSampleSize(options, 1280, 720)
-                                options.inJustDecodeBounds = false
-                                val bitmap = BitmapFactory.decodeByteArray(data, 0, size, options)
-                                runOnUiThread {
-                                    if (
-                                        uiState.currentDestination is Destination.Camera &&
-                                        selectedDeviceName == session.device.deviceName &&
-                                        session.isPreviewEnabled
-                                    ) {
-                                        uiState = uiState.copy(previewBitmap = bitmap)
-                                    }
-                                }
-                            } catch (_: Exception) {
-                            } finally {
-                                session.isDecoding.set(false)
-                            }
-                        }
-                    } else {
-                        session.isDecoding.set(false)
-                    }
+                } catch (_: Exception) {
+                } finally {
+                    previewDecodeBusy.set(false)
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            previewDecodeBusy.set(false)
         }
-    }
-
-    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
-        val height = options.outHeight
-        val width = options.outWidth
-        var inSampleSize = 1
-        if (height > reqHeight || width > reqWidth) {
-            var halfHeight = height / 2
-            var halfWidth = width / 2
-            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize
-    }
-
-    private fun logToUI(msg: String) {
-        Log.d("UVC_APP", msg)
-        runOnUiThread {
-            logLines.add(0, "${System.currentTimeMillis() % 100000}: $msg")
-            while (logLines.size > 120) {
-                logLines.removeLast()
-            }
-            updateUiSnapshot()
-        }
-    }
-
-    private fun showToast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun updateUiSnapshot() {
+        if (!isActivityAlive.get()) return
         val service = uvcService
-        val devices = getUvcDevices()
-        val connectedCount = devices.size
-        val currentPortText = uiState.currentPortText
+        val uvcDevices = getUvcDevices()
+        val currentPort = uiState.currentPortText
         val currentDestination = uiState.currentDestination
-        val currentBulkAction = bulkStreamAction
 
         if (service == null) {
             uiState = uiState.copy(
@@ -249,84 +244,41 @@ class MainActivity : AppCompatActivity() {
                 cameraDetail = null,
                 isCameraDetailLoading = false,
                 previewBitmap = null,
-                bandwidthText = "0.0 Mbps",
-                avgFpsText = "0.0",
-                httpUrlText = "http://0.0.0.0:${currentPortText.toIntOrNull() ?: 8080}",
-                streamStatusText = "STREAMS: NONE",
-                connectedCount = connectedCount,
+                httpUrlText = "http://0.0.0.0:${currentPort.toIntOrNull() ?: 8080}",
+                connectedCount = uvcDevices.size,
                 streamingCount = 0,
-                bulkStreamAction = currentBulkAction,
+                filterBuiltInCameras = uiState.filterBuiltInCameras,
+                bulkStreamAction = bulkStreamAction,
                 logLines = logLines.toList()
             )
             return
         }
 
-        val streamingCount = service.sessionsByFd.values.count { it.isStreaming }
-        val bandwidthText = getString(R.string.bandwidth_label, service.currentBandwidthMbps)
-        val avgFpsText = getString(R.string.avg_fps_label, service.currentAvgFps)
-        val httpUrlText = getString(R.string.web_url_label, getLocalIpAddress() ?: "0.0.0.0", currentPortText.toIntOrNull() ?: 8080)
-        val streamStatusText = buildString {
-            append(getString(R.string.streams_prefix))
-            val sortedIndices = service.sessionsByIndex.keys().toList().sorted()
-            if (sortedIndices.isEmpty()) {
-                append(getString(R.string.none))
-            } else {
-                sortedIndices.forEach { idx ->
-                    val session = service.sessionsByIndex[idx] ?: return@forEach
-                    val status = if (session.isStreaming) getString(R.string.streaming_status) else getString(R.string.ready_short)
-                    append("#$idx[$status] ")
-                }
-            }
+        val builtInSessions = if (uiState.filterBuiltInCameras) {
+            emptyList()
+        } else {
+            service.builtInSessions.values.sortedBy { it.index }
         }
-
-        val navItems = devices.map { device ->
-            val session = service.sessionsByFd.values.find { it.device.deviceName == device.deviceName }
-            CameraNavItem(
-                deviceName = device.deviceName,
-                title = session?.let { getString(R.string.camera_title_format, it.index) } ?: (device.productName ?: getString(R.string.camera_generic)),
-                subtitle = buildString {
-                    append(device.productName ?: device.deviceName.takeLast(8))
-                    append(" • ")
-                    append(
-                        getString(
-                            when {
-                                session?.isStreaming == true -> CameraUiStatus.Streaming.labelRes
-                                session != null -> CameraUiStatus.Ready.labelRes
-                                !(getSystemService(Context.USB_SERVICE) as UsbManager).hasPermission(device) -> CameraUiStatus.Locked.labelRes
-                                else -> CameraUiStatus.Discovered.labelRes
-                            }
-                        )
-                    )
-                },
-                cameraIndex = session?.index,
-                status = when {
-                    session?.isStreaming == true -> CameraUiStatus.Streaming
-                    session != null -> CameraUiStatus.Ready
-                    !(getSystemService(Context.USB_SERVICE) as UsbManager).hasPermission(device) -> CameraUiStatus.Locked
-                    else -> CameraUiStatus.Discovered
-                }
-            )
-        }.sortedWith(compareBy<CameraNavItem> { it.cameraIndex ?: Int.MAX_VALUE }.thenBy { it.title })
-
-        val selectedName = selectedDeviceName
+        val connectedCount = uvcDevices.size + builtInSessions.size
+        val streamingCount =
+            service.sessionsByFd.values.count { it.isStreaming } + builtInSessions.count { it.isStreaming }
+        val navItems = buildUvcNavItems(service, uvcDevices) + buildBuiltInNavItems(builtInSessions)
+        val selectedKey = selectedStreamKey
         var destination = currentDestination
-        var previewBitmap: Bitmap? = if (currentDestination == Destination.Home) null else uiState.previewBitmap
+        var previewBitmap: Bitmap? = if (destination == Destination.Home) null else uiState.previewBitmap
 
-        if (selectedName != null && devices.none { it.deviceName == selectedName }) {
-            selectedDeviceName = null
-            previewBitmap = null
+        if (selectedKey != null && navItems.none { it.streamKey == selectedKey }) {
+            selectedStreamKey = null
             destination = Destination.Home
+            previewBitmap = null
         }
         val cameraDestination = destination as? Destination.Camera
-        val cameraDetail = if (cameraDestination != null && uiState.cameraDetail?.deviceName == cameraDestination.deviceName) {
-            uiState.cameraDetail
-        } else {
-            null
-        }
-
-        if (destination == Destination.Home) {
-            previewBitmap = null
-        }
+        val cameraDetail =
+            if (cameraDestination != null && uiState.cameraDetail?.streamKey == cameraDestination.streamKey) {
+                uiState.cameraDetail
+            } else {
+                null
+            }
 
         uiState = uiState.copy(
             currentDestination = destination,
@@ -334,26 +286,155 @@ class MainActivity : AppCompatActivity() {
             cameraDetail = cameraDetail,
             isCameraDetailLoading = if (cameraDestination != null) uiState.isCameraDetailLoading else false,
             previewBitmap = previewBitmap,
-            bandwidthText = bandwidthText,
-            avgFpsText = avgFpsText,
-            httpUrlText = httpUrlText,
-            streamStatusText = streamStatusText,
+            bandwidthText = getString(R.string.bandwidth_label, service.currentBandwidthMbps),
+            avgFpsText = getString(R.string.avg_fps_label, service.currentAvgFps),
+            httpUrlText = getString(
+                R.string.web_url_label,
+                getLocalIpAddress() ?: "0.0.0.0",
+                currentPort.toIntOrNull() ?: 8080
+            ),
+            streamStatusText = streamStatusText(service),
             connectedCount = connectedCount,
             streamingCount = streamingCount,
-            bulkStreamAction = currentBulkAction,
+            filterBuiltInCameras = uiState.filterBuiltInCameras,
+            bulkStreamAction = bulkStreamAction,
             logLines = logLines.toList()
         )
 
         if (cameraDestination != null && !uiState.isCameraDetailLoading) {
-            requestCameraDetailRefresh(cameraDestination.deviceName)
+            requestCameraDetailRefresh(cameraDestination.streamKey)
         }
     }
 
-    private fun buildCameraDetail(service: UvcStreamingService, deviceName: String): CameraDetailUi? {
-        val session = service.sessionsByFd.values.find { it.device.deviceName == deviceName } ?: return null
-        if (!session.isStreaming && session.isPreviewEnabled) {
-            session.isPreviewEnabled = false
+    private fun buildUvcNavItems(service: UvcStreamingService, devices: List<UsbDevice>): List<CameraNavItem> {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        return devices.map { device ->
+            val session = service.sessionsByFd.values.find { it.device.deviceName == device.deviceName }
+            val status = when {
+                session?.isStreaming == true -> CameraUiStatus.Streaming
+                session != null -> CameraUiStatus.Ready
+                !manager.hasPermission(device) -> CameraUiStatus.Locked
+                else -> CameraUiStatus.Discovered
+            }
+            CameraNavItem(
+                streamKey = uvcStreamKey(device.deviceName),
+                title = session?.let { getString(R.string.camera_title_format, it.index) } ?: (device.productName
+                    ?: getString(R.string.camera_generic)),
+                subtitle = "${device.productName ?: device.deviceName.takeLast(8)} • ${getString(status.labelRes)}",
+                cameraIndex = session?.index,
+                sourceType = CameraSourceType.Uvc,
+                status = status
+            )
+        }.sortedWith(compareBy<CameraNavItem> { it.cameraIndex ?: Int.MAX_VALUE }.thenBy { it.title })
+    }
+
+    private fun buildBuiltInNavItems(sessions: List<UvcStreamingService.BuiltInCameraSession>): List<CameraNavItem> {
+        return sessions.map { session ->
+            val status = if (session.isStreaming) CameraUiStatus.Streaming else CameraUiStatus.Ready
+            CameraNavItem(
+                streamKey = builtInStreamKey(session.key),
+                title = builtInCameraDisplayName(session),
+                subtitle = "${getString(R.string.source_builtin)} • ${getString(status.labelRes)} • ${
+                    builtInActualEncodingLabel(
+                        session.actualProfile,
+                        session.actualEncoding
+                    )
+                }",
+                cameraIndex = session.index,
+                sourceType = CameraSourceType.BuiltIn,
+                status = status
+            )
         }
+    }
+
+    private fun builtInCameraDisplayName(session: UvcStreamingService.BuiltInCameraSession): String {
+        return when (session.facing) {
+            UvcStreamingService.BuiltInFacing.BACK -> getString(R.string.back_camera)
+            UvcStreamingService.BuiltInFacing.FRONT -> getString(R.string.front_camera)
+            UvcStreamingService.BuiltInFacing.UNKNOWN -> getString(R.string.camera_generic)
+        }
+    }
+
+    private fun builtInEncodeModeLabel(mode: UvcStreamingService.BuiltInEncodeMode): String = when (mode) {
+        UvcStreamingService.BuiltInEncodeMode.HIGH_SPEED_AUTO -> getString(R.string.builtin_encode_auto)
+        UvcStreamingService.BuiltInEncodeMode.HIGH_SPEED_HEVC -> getString(R.string.builtin_encode_hevc)
+        UvcStreamingService.BuiltInEncodeMode.HIGH_SPEED_AV1 -> getString(R.string.builtin_encode_av1)
+        UvcStreamingService.BuiltInEncodeMode.HIGH_SPEED_H264 -> getString(R.string.builtin_encode_h264)
+    }
+
+    private fun builtInActualEncodingLabel(
+        profile: UvcStreamingService.BuiltInProfile?,
+        fallback: String
+    ): String {
+        val codec = profile?.videoCodec?.label ?: return when (fallback) {
+            "Idle" -> getString(R.string.idle)
+            "Failed" -> getString(R.string.failed)
+            else -> fallback
+        }
+        val streamMode = if (profile.constrainedHighSpeed) {
+            getString(R.string.builtin_stream_mode_high_speed)
+        } else {
+            getString(R.string.builtin_stream_mode_hardware)
+        }
+        return getString(R.string.builtin_actual_encoding_value, streamMode, codec, profile.fpsLabel)
+    }
+
+    private fun streamStatusText(service: UvcStreamingService): String {
+        val parts = mutableListOf<String>()
+        service.sessionsByIndex.keys().toList().sorted().forEach { idx ->
+            val session = service.sessionsByIndex[idx] ?: return@forEach
+            parts += "UVC#$idx[${if (session.isStreaming) getString(R.string.streaming_status) else getString(R.string.ready_short)}]"
+        }
+        if (!uiState.filterBuiltInCameras) {
+            service.builtInSessions.values.sortedBy { it.index }.forEach { session ->
+                parts += "${builtInCameraDisplayName(session)}[${
+                    if (session.isStreaming) getString(R.string.streaming_status) else getString(
+                        R.string.ready_short
+                    )
+                }]"
+            }
+        }
+        return getString(R.string.streams_prefix) + parts.ifEmpty { listOf(getString(R.string.none)) }.joinToString(" ")
+    }
+
+    private fun requestCameraDetailRefresh(streamKey: String, showLoading: Boolean = false) {
+        val service = uvcService ?: return
+        if (!isActivityAlive.get() || detailExecutor.isShutdown) return
+        val requestId = detailRequestToken.incrementAndGet()
+        if (showLoading || uiState.cameraDetail?.streamKey != streamKey) {
+            uiState = uiState.copy(isCameraDetailLoading = true)
+        }
+        try {
+            detailExecutor.execute {
+                val detail = buildCameraDetail(service, streamKey)
+                runOnUiThread {
+                    if (!isActivityAlive.get()) return@runOnUiThread
+                    if (detailRequestToken.get() != requestId || selectedStreamKey != streamKey) return@runOnUiThread
+                    if (detail == null) {
+                        resetSelectionToHome()
+                        updateUiSnapshot()
+                        return@runOnUiThread
+                    }
+                    uiState = uiState.copy(cameraDetail = detail, isCameraDetailLoading = false)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
+    private fun buildCameraDetail(service: UvcStreamingService, streamKey: String): CameraDetailUi? {
+        return if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            if (uiState.filterBuiltInCameras) return null
+            buildBuiltInDetail(service, streamKey)
+        } else {
+            buildUvcDetail(service, streamKey)
+        }
+    }
+
+    private fun buildUvcDetail(service: UvcStreamingService, streamKey: String): CameraDetailUi? {
+        val deviceName = streamKey.removePrefix(UVC_PREFIX)
+        val session = service.sessionsByFd.values.find { it.device.deviceName == deviceName } ?: return null
+        if (!session.isStreaming && session.isPreviewEnabled) session.isPreviewEnabled = false
         val resolutionMap = parseResolutionMap(session.supportedFormats)
         val resolutions = resolutionMap.keys.toList()
         val selectedResolutionIndex = session.selectedResPos.coerceIn(0, (resolutions.size - 1).coerceAtLeast(0))
@@ -361,128 +442,186 @@ class MainActivity : AppCompatActivity() {
             session.selectedResPos = selectedResolutionIndex
             session.selectedFpsPos = 0
         }
-        val fpsOptions = if (resolutions.isNotEmpty()) resolutionMap[resolutions[selectedResolutionIndex]].orEmpty() else emptyList()
+        val fpsOptions =
+            if (resolutions.isNotEmpty()) resolutionMap[resolutions[selectedResolutionIndex]].orEmpty() else emptyList()
         val selectedFpsIndex = session.selectedFpsPos.coerceIn(0, (fpsOptions.size - 1).coerceAtLeast(0))
-        if (session.selectedFpsPos != selectedFpsIndex) {
-            session.selectedFpsPos = selectedFpsIndex
-        }
-        val port = uiState.currentPortText.toIntOrNull() ?: 8080
+        if (session.selectedFpsPos != selectedFpsIndex) session.selectedFpsPos = selectedFpsIndex
         val host = getLocalIpAddress() ?: "0.0.0.0"
-        val streamUrl = "http://$host:$port/camera/${session.index}"
+        val port = uiState.currentPortText.toIntOrNull() ?: 8080
+        val streamUrl = "http://$host:$port/uvc/camera/${session.index}.mjpg"
         return CameraDetailUi(
-            deviceName = deviceName,
+            streamKey = streamKey,
             title = getString(R.string.camera_title_format, session.index),
             subtitle = session.device.productName ?: session.device.deviceName,
             cameraIndex = session.index,
+            sourceType = CameraSourceType.Uvc,
             status = if (session.isStreaming) CameraUiStatus.Streaming else CameraUiStatus.Ready,
             isStreaming = session.isStreaming,
             isTransitioning = session.state == UvcStreamingService.SessionState.STARTING || session.state == UvcStreamingService.SessionState.STOPPING,
             isStopping = session.state == UvcStreamingService.SessionState.STOPPING,
+            previewSupported = true,
             isPreviewEnabled = session.isPreviewEnabled,
             resolutionOptions = resolutions,
             selectedResolutionIndex = selectedResolutionIndex,
             fpsOptions = fpsOptions,
             selectedFpsIndex = selectedFpsIndex,
             technicalFacts = listOf(
+                getString(R.string.http_preview_url) to "http://$host:$port/uvc/camera/${session.index}",
                 getString(R.string.http_stream_url) to streamUrl,
                 getString(R.string.usb_path) to session.device.deviceName,
-                getString(R.string.vendor_product) to "0x${session.device.vendorId.toString(16)} / 0x${session.device.productId.toString(16)}",
-                getString(R.string.fd_label) to session.fd.toString(),
-                getString(R.string.preview_buffer) to "${session.buffer.capacity() / (1024 * 1024)} MB"
+                getString(R.string.vendor_product) to "0x${session.device.vendorId.toString(16)} / 0x${
+                    session.device.productId.toString(
+                        16
+                    )
+                }",
+                getString(R.string.fd_label) to session.fd.toString()
             )
         )
     }
 
-    private fun parseResolutionMap(formatString: String): LinkedHashMap<String, List<String>> {
-        val resolutionMap = linkedMapOf<String, List<String>>()
-        formatString.split(";").forEach { part ->
-            if (part.contains(":")) {
-                val segments = part.split(":")
-                if (segments.size == 2) {
-                    resolutionMap[segments[0]] = segments[1].split(",").filter { it.isNotBlank() }
-                }
-            }
+    private fun buildBuiltInDetail(service: UvcStreamingService, streamKey: String): CameraDetailUi? {
+        val key = streamKey.removePrefix(BUILTIN_PREFIX)
+        val session = service.builtInSessions[key] ?: return null
+        val host = getLocalIpAddress() ?: "0.0.0.0"
+        val port = uiState.currentPortText.toIntOrNull() ?: 8080
+        val settings = session.settings
+        val selectedProfile = session.actualProfile ?: session.selectedOrFallbackProfile()
+        val streamPath = selectedProfile?.let { "http://$host:$port/builtin/${session.key}.${it.streamExtension}" }
+            ?: "http://$host:$port/builtin/${session.key}.ts"
+        val focusLabel = if (settings.focusDistance <= 0f) {
+            getString(R.string.auto_value)
+        } else {
+            String.format("%.2f", settings.focusDistance)
         }
-        return resolutionMap
-    }
-
-    private fun requestCameraDetailRefresh(deviceName: String, showLoading: Boolean = false) {
-        val service = uvcService ?: return
-        val requestId = detailRequestToken.incrementAndGet()
-        val shouldShowLoading = showLoading || uiState.cameraDetail?.deviceName != deviceName
-
-        if (shouldShowLoading) {
-            uiState = uiState.copy(isCameraDetailLoading = true)
+        val exposureLabel = if (settings.exposureCompensation == 0) {
+            getString(R.string.auto_value)
+        } else {
+            settings.exposureCompensation.toString()
         }
-
-        detailExecutor.execute {
-            val detail = buildCameraDetail(service, deviceName)
-            runOnUiThread {
-                if (detailRequestToken.get() != requestId || selectedDeviceName != deviceName) return@runOnUiThread
-
-                if (detail == null) {
-                    resetSelectionToHome()
-                    updateUiSnapshot()
-                    return@runOnUiThread
-                }
-
-                uiState = uiState.copy(
-                    cameraDetail = detail,
-                    isCameraDetailLoading = false
-                )
-            }
-        }
+        val modes = session.availableModes()
+        val fpsOptions = session.supportedFpsOptions()
+        val zoomMax = session.capabilities.maxZoom.coerceAtLeast(1f)
+        val controls = BuiltInControlsUi(
+            encodeModeOptions = modes.map(::builtInEncodeModeLabel),
+            selectedEncodeModeIndex = modes.indexOf(settings.encodeMode).coerceAtLeast(0),
+            actualEncoding = builtInActualEncodingLabel(session.actualProfile, session.actualEncoding),
+            autofocusSupported = session.capabilities.autofocusSupported,
+            focusDistance = settings.focusDistance,
+            focusDistanceMax = session.capabilities.maxFocusDistance,
+            focusDistanceLabel = focusLabel,
+            autoExposureSupported = session.capabilities.autoExposureSupported,
+            exposureCompensation = settings.exposureCompensation.toFloat(),
+            exposureCompMin = session.capabilities.exposureCompensationRange.first.toFloat(),
+            exposureCompMax = session.capabilities.exposureCompensationRange.last.toFloat(),
+            exposureCompSteps = (session.capabilities.exposureCompensationRange.last - session.capabilities.exposureCompensationRange.first - 1).coerceAtLeast(
+                0
+            ),
+            exposureCompLabel = exposureLabel,
+            exposureCompRangeText = "${session.capabilities.exposureCompensationRange.first}..${session.capabilities.exposureCompensationRange.last}",
+            awbSupported = session.capabilities.awbSupported,
+            awbEnabled = settings.awbEnabled,
+            zoomRatio = settings.zoomRatio.coerceIn(1f, zoomMax),
+            zoomMin = 1f,
+            zoomMax = zoomMax,
+            zoomLabel = String.format("%.1f", settings.zoomRatio.coerceIn(1f, zoomMax)),
+            zoomRangeText = "1.0..${String.format("%.1f", zoomMax)}",
+            torchSupported = session.capabilities.torchSupported,
+            torchEnabled = settings.torchEnabled
+        )
+        return CameraDetailUi(
+            streamKey = streamKey,
+            title = builtInCameraDisplayName(session),
+            subtitle = getString(R.string.source_builtin),
+            cameraIndex = session.index,
+            sourceType = CameraSourceType.BuiltIn,
+            status = if (session.isStreaming) CameraUiStatus.Streaming else CameraUiStatus.Ready,
+            isStreaming = session.isStreaming,
+            isTransitioning = session.state == UvcStreamingService.SessionState.STARTING || session.state == UvcStreamingService.SessionState.STOPPING,
+            isStopping = session.state == UvcStreamingService.SessionState.STOPPING,
+            previewSupported = false,
+            isPreviewEnabled = false,
+            resolutionOptions = session.supportedSizes().map { "${it.width}x${it.height}" },
+            selectedResolutionIndex = session.selectedResPos,
+            fpsOptions = fpsOptions.map { it.label },
+            selectedFpsIndex = session.selectedFpsPos,
+            builtinControls = controls,
+            technicalFacts = listOf(
+                getString(R.string.http_stream_url) to streamPath,
+                getString(R.string.camera2_id) to session.cameraId,
+                getString(R.string.encoding_mode) to builtInActualEncodingLabel(
+                    session.actualProfile,
+                    session.actualEncoding
+                ),
+                getString(R.string.http_stream_format) to (selectedProfile?.streamExtension?.uppercase() ?: "--")
+            )
+        )
     }
 
     private fun refreshDeviceList() {
-        if (uvcService == null) return
-        val devices = getUvcDevices()
-        if (devices.isEmpty()) {
-            resetSelectionToHome()
-            updateUiSnapshot()
-            return
-        }
-        processConnectedDevices(devices)
-        if (selectedDeviceName != null && devices.none { it.deviceName == selectedDeviceName }) {
-            resetSelectionToHome()
-        }
+        val service = uvcService ?: return
+        processConnectedUvcDevices(getUvcDevices())
+        val selected = selectedStreamKey
+        val validKeys = buildUvcNavItems(service, getUvcDevices()).map { it.streamKey }.toSet() +
+                buildBuiltInNavItems(service.builtInSessions.values.sortedBy { it.index }).map { it.streamKey }
+        if (selected != null && selected !in validKeys) resetSelectionToHome()
         updateUiSnapshot()
     }
 
-    private fun processConnectedDevices(devices: List<UsbDevice>) {
+    private fun processConnectedUvcDevices(devices: List<UsbDevice>) {
+        val service = uvcService ?: return
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         devices.forEach { device ->
             if (manager.hasPermission(device)) {
-                if (uvcService?.sessionsByFd?.values?.none { it.device.deviceName == device.deviceName } == true) {
-                    logToUI("Opening device: ${device.deviceName}")
-                    manager.openDevice(device)?.let { uvcService?.initCamera(device, it) }
+                if (service.sessionsByFd.values.none { it.device.deviceName == device.deviceName }) {
+                    logToUI("Opening UVC device: ${device.deviceName}")
+                    manager.openDevice(device)?.let { service.initCamera(device, it) }
                         ?: logToUI("FAIL: Failed to open connection for ${device.deviceName}")
                 }
             } else {
                 requestPermission(device)
             }
         }
-        updateUiSnapshot()
     }
 
-    private fun openDevice(device: UsbDevice) {
-        selectedDeviceName = device.deviceName
+    private fun selectCamera(streamKey: String) {
+        if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            openBuiltIn(streamKey)
+            return
+        }
+        getUvcDevices().find { uvcStreamKey(it.deviceName) == streamKey }?.let { openUvcDevice(it) }
+    }
+
+    private fun openBuiltIn(streamKey: String) {
+        selectedStreamKey = streamKey
         uiState = uiState.copy(
-            currentDestination = Destination.Camera(device.deviceName),
-            cameraDetail = uiState.cameraDetail?.takeIf { it.deviceName == device.deviceName },
+            currentDestination = Destination.Camera(streamKey),
+            cameraDetail = null,
             isCameraDetailLoading = true,
             previewBitmap = null
         )
-        logToUI("Selected device: ${device.deviceName}")
-        val session = uvcService?.sessionsByFd?.values?.find { it.device.deviceName == device.deviceName }
+        requestCameraDetailRefresh(streamKey, showLoading = false)
+        updateUiSnapshot()
+    }
+
+    private fun openUvcDevice(device: UsbDevice) {
+        val streamKey = uvcStreamKey(device.deviceName)
+        selectedStreamKey = streamKey
+        uiState = uiState.copy(
+            currentDestination = Destination.Camera(streamKey),
+            cameraDetail = null,
+            isCameraDetailLoading = true,
+            previewBitmap = null
+        )
+        val service = uvcService
+        val session = service?.sessionsByFd?.values?.find { it.device.deviceName == device.deviceName }
         if (session != null) {
-            requestCameraDetailRefresh(device.deviceName, showLoading = false)
+            requestCameraDetailRefresh(streamKey, showLoading = false)
             updateUiSnapshot()
             return
         }
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         if (manager.hasPermission(device)) {
-            manager.openDevice(device)?.let { uvcService?.initCamera(device, it) }
+            manager.openDevice(device)?.let { service?.initCamera(device, it) }
         } else {
             requestPermission(device)
         }
@@ -495,186 +634,239 @@ class MainActivity : AppCompatActivity() {
         updateUiSnapshot()
     }
 
-    private fun selectCamera(deviceName: String) {
-        getUvcDevices().find { it.deviceName == deviceName }?.let { openDevice(it) }
+    private fun setFilterBuiltInCameras(enabled: Boolean) {
+        if (uiState.filterBuiltInCameras == enabled) return
+        getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("filter_builtin_cameras", enabled)
+            .apply()
+        if (enabled && selectedStreamKey?.startsWith(BUILTIN_PREFIX) == true) {
+            resetSelectionToHome()
+        }
+        uiState = uiState.copy(filterBuiltInCameras = enabled, previewBitmap = null)
+        uvcService?.setFilterBuiltInCameras(enabled)
+        updateUiSnapshot()
     }
 
     private fun setPreviewEnabled(enabled: Boolean) {
-        val deviceName = selectedDeviceName ?: return
-        val session = uvcService?.sessionsByFd?.values?.find { it.device.deviceName == deviceName } ?: return
-        if (enabled && !session.isStreaming) {
-            showToast(getString(R.string.preview_requires_streaming))
+        val service = uvcService ?: return
+        val streamKey = selectedStreamKey ?: return
+        if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            showToast(getString(R.string.preview_not_supported))
             return
+        } else {
+            val deviceName = streamKey.removePrefix(UVC_PREFIX)
+            val session = service.sessionsByFd.values.find { it.device.deviceName == deviceName } ?: return
+            if (enabled && !session.isStreaming) {
+                showToast(getString(R.string.preview_requires_streaming))
+                return
+            }
+            session.isPreviewEnabled = enabled
         }
-        session.isPreviewEnabled = enabled
-        if (!enabled) {
-            uiState = uiState.copy(previewBitmap = null)
-        }
+        if (!enabled) uiState = uiState.copy(previewBitmap = null)
         updateUiSnapshot()
     }
 
     private fun updateResolutionSelection(index: Int) {
-        val deviceName = selectedDeviceName ?: return
-        val session = uvcService?.sessionsByFd?.values?.find { it.device.deviceName == deviceName } ?: return
-        if (session.isStreaming) {
-            showToast(getString(R.string.stop_stream_before_changing_settings))
-            return
+        val service = uvcService ?: return
+        val streamKey = selectedStreamKey ?: return
+        if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            val session = service.builtInSessions[streamKey.removePrefix(BUILTIN_PREFIX)] ?: return
+            if (session.isStreaming) {
+                showToast(getString(R.string.stop_stream_before_changing_settings))
+                return
+            }
+            val size = session.supportedSizes().getOrNull(index) ?: return
+            service.updateBuiltInSettings(session.key, session.settings.copy(width = size.width, height = size.height))
+        } else {
+            val session = service.sessionsByFd.values.find { uvcStreamKey(it.device.deviceName) == streamKey } ?: return
+            if (session.isStreaming) {
+                showToast(getString(R.string.stop_stream_before_changing_settings))
+                return
+            }
+            session.selectedResPos = index
+            session.selectedFpsPos = 0
         }
-        session.selectedResPos = index
-        session.selectedFpsPos = 0
         updateUiSnapshot()
     }
 
     private fun updateFpsSelection(index: Int) {
-        val deviceName = selectedDeviceName ?: return
-        val session = uvcService?.sessionsByFd?.values?.find { it.device.deviceName == deviceName } ?: return
-        if (session.isStreaming) {
-            showToast(getString(R.string.stop_stream_before_changing_settings))
-            return
+        val service = uvcService ?: return
+        val streamKey = selectedStreamKey ?: return
+        if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            val session = service.builtInSessions[streamKey.removePrefix(BUILTIN_PREFIX)] ?: return
+            val fpsOption = session.supportedFpsOptions().getOrNull(index) ?: return
+            service.updateBuiltInSettings(
+                session.key,
+                session.settings.copy(
+                    fps = fpsOption.fps,
+                    fpsRangeLower = fpsOption.range.lower,
+                    fpsRangeUpper = fpsOption.range.upper
+                )
+            )
+        } else {
+            val session = service.sessionsByFd.values.find { uvcStreamKey(it.device.deviceName) == streamKey } ?: return
+            if (session.isStreaming) {
+                showToast(getString(R.string.stop_stream_before_changing_settings))
+                return
+            }
+            session.selectedFpsPos = index
         }
-        session.selectedFpsPos = index
         updateUiSnapshot()
     }
 
     private fun toggleStreaming() {
-        val service = uvcService ?: run {
-            logToUI(getString(R.string.service_not_ready))
-            return
-        }
-        val deviceName = selectedDeviceName ?: run {
-            logToUI(getString(R.string.no_device_selected))
-            return
-        }
-        val session = service.sessionsByFd.values.find { it.device.deviceName == deviceName } ?: run {
-            logToUI(getString(R.string.camera_initializing_wait))
-            return
-        }
-
-        val resolutionMap = parseResolutionMap(session.supportedFormats)
-        val resolutions = resolutionMap.keys.toList()
-        val selectedResolutionIndex = session.selectedResPos.coerceIn(0, (resolutions.size - 1).coerceAtLeast(0))
-        if (session.selectedResPos != selectedResolutionIndex) {
-            session.selectedResPos = selectedResolutionIndex
-            session.selectedFpsPos = 0
-        }
-        val selectedResolution = resolutions.getOrNull(selectedResolutionIndex)
-        val fpsOptions = selectedResolution?.let { resolutionMap[it].orEmpty() }.orEmpty()
-        val selectedFpsIndex = session.selectedFpsPos.coerceIn(0, (fpsOptions.size - 1).coerceAtLeast(0))
-        if (session.selectedFpsPos != selectedFpsIndex) {
-            session.selectedFpsPos = selectedFpsIndex
-        }
-        val selectedFps = fpsOptions.getOrNull(selectedFpsIndex)
-
-        if (session.isStreaming) {
-            session.isPreviewEnabled = false
-            service.stopStreaming(session.fd) {
-                runOnUiThread {
-                    uiState = uiState.copy(previewBitmap = null)
-                    updateUiSnapshot()
+        val service = uvcService ?: return
+        val streamKey = selectedStreamKey ?: return
+        if (streamKey.startsWith(BUILTIN_PREFIX)) {
+            val key = streamKey.removePrefix(BUILTIN_PREFIX)
+            val session = service.builtInSessions[key] ?: return
+            if (session.isStreaming) {
+                service.persistBuiltInSettings(key)
+                service.stopBuiltInCamera(key) {
+                    runOnUiThread {
+                        uiState = uiState.copy(previewBitmap = null); updateUiSnapshot()
+                    }
                 }
+            } else {
+                if (service.builtInSessions.values.any { it.key != key && it.isStreaming }) {
+                    showToast(getString(R.string.builtin_camera_single_stream_only))
+                    return
+                }
+                service.persistBuiltInSettings(key)
+                service.startBuiltInCamera(key) { runOnUiThread { updateUiSnapshot() } }
             }
             return
         }
 
+        val session = service.sessionsByFd.values.find { uvcStreamKey(it.device.deviceName) == streamKey } ?: return
+        val resolutionMap = parseResolutionMap(session.supportedFormats)
+        val resolutions = resolutionMap.keys.toList()
+        val selectedResolution =
+            resolutions.getOrNull(session.selectedResPos.coerceIn(0, (resolutions.size - 1).coerceAtLeast(0)))
+        val fpsOptions = selectedResolution?.let { resolutionMap[it].orEmpty() }.orEmpty()
+        val selectedFps =
+            fpsOptions.getOrNull(session.selectedFpsPos.coerceIn(0, (fpsOptions.size - 1).coerceAtLeast(0)))
+        if (session.isStreaming) {
+            session.isPreviewEnabled = false
+            service.stopStreaming(session.fd) {
+                runOnUiThread {
+                    uiState = uiState.copy(previewBitmap = null); updateUiSnapshot()
+                }
+            }
+            return
+        }
         if (selectedResolution.isNullOrBlank() || selectedFps.isNullOrBlank()) {
             logToUI(getString(R.string.error_selection_incomplete))
             return
         }
-
         val wh = selectedResolution.split("x")
-        val width = wh.getOrNull(0)?.toIntOrNull() ?: 640
-        val height = wh.getOrNull(1)?.toIntOrNull() ?: 480
-        val fps = selectedFps.toIntOrNull() ?: 30
-        service.startStreaming(session.fd, width, height, fps) {
+        service.startStreaming(
+            session.fd,
+            wh.getOrNull(0)?.toIntOrNull() ?: 640,
+            wh.getOrNull(1)?.toIntOrNull() ?: 480,
+            selectedFps.toIntOrNull() ?: 30
+        ) {
             runOnUiThread { updateUiSnapshot() }
         }
     }
 
     private fun startAllStreaming() {
         if (bulkStreamAction != null) return
+        val service = uvcService ?: return
         bulkStreamAction = BulkStreamAction.Starting
         updateUiSnapshot()
         refreshDeviceList()
         mainHandler.postDelayed({
-            val service = uvcService ?: return@postDelayed
-            val targetSessions = service.sessionsByFd.values
-                .sortedBy { it.index }
-                .filter { !it.isStreaming }
-                .mapNotNull { session ->
-                    val resolutionMap = parseResolutionMap(session.supportedFormats)
-                    val resolutions = resolutionMap.keys.toList()
-                    val selectedResolutionIndex = session.selectedResPos.coerceIn(0, (resolutions.size - 1).coerceAtLeast(0))
-                    if (session.selectedResPos != selectedResolutionIndex) {
-                        session.selectedResPos = selectedResolutionIndex
-                        session.selectedFpsPos = 0
-                    }
-                    val selectedResolution = resolutions.getOrNull(selectedResolutionIndex) ?: return@mapNotNull null
-                    val fpsOptions = resolutionMap[selectedResolution].orEmpty()
-                    val selectedFpsIndex = session.selectedFpsPos.coerceIn(0, (fpsOptions.size - 1).coerceAtLeast(0))
-                    if (session.selectedFpsPos != selectedFpsIndex) {
-                        session.selectedFpsPos = selectedFpsIndex
-                    }
-                    val selectedFps = fpsOptions.getOrNull(selectedFpsIndex)?.toIntOrNull() ?: return@mapNotNull null
-                    val wh = selectedResolution.split("x")
-                    val width = wh.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
-                    val height = wh.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
-                    Triple(session, width to height, selectedFps)
-                }
-            if (targetSessions.isEmpty()) {
+            val targets = service.sessionsByFd.values.filter { !it.isStreaming }.mapNotNull { session ->
+                val resolutionMap = parseResolutionMap(session.supportedFormats)
+                val res = resolutionMap.keys.toList().getOrNull(session.selectedResPos) ?: return@mapNotNull null
+                val fps = resolutionMap[res].orEmpty().getOrNull(session.selectedFpsPos)?.toIntOrNull()
+                    ?: return@mapNotNull null
+                val wh = res.split("x")
+                val width = wh.getOrNull(0)?.toIntOrNull() ?: 640
+                val height = wh.getOrNull(1)?.toIntOrNull() ?: 480
+                Triple(session, width to height, fps)
+            }
+            var remaining = targets.size
+            if (remaining == 0) {
                 bulkStreamAction = null
                 updateUiSnapshot()
                 return@postDelayed
             }
-            var remaining = targetSessions.size
-            targetSessions.forEach { (session, size, selectedFps) ->
-                service.startStreaming(session.fd, size.first, size.second, selectedFps) {
-                    runOnUiThread { updateUiSnapshot() }
-                    remaining -= 1
-                    if (remaining == 0) {
-                        runOnUiThread {
-                            bulkStreamAction = null
-                            updateUiSnapshot()
-                        }
-                    }
-                }
+            targets.forEach { (session, size, fps) ->
+                service.startStreaming(session.fd, size.first, size.second, fps) { finishBulkStart(--remaining) }
             }
         }, 450L)
+    }
+
+    private fun finishBulkStart(remaining: Int) {
+        runOnUiThread {
+            if (remaining <= 0) bulkStreamAction = null
+            updateUiSnapshot()
+        }
     }
 
     private fun stopAllStreaming() {
         if (bulkStreamAction != null) return
         val service = uvcService ?: return
-        val targetSessions = service.sessionsByFd.values
-            .sortedBy { it.index }
-            .filter { it.isStreaming }
-        if (targetSessions.isEmpty()) return
+        val uvcTargets = service.sessionsByFd.values.filter { it.isStreaming }
+        val builtInTargets = if (uiState.filterBuiltInCameras) {
+            emptyList()
+        } else {
+            service.builtInSessions.values.filter { it.isStreaming }
+        }
+        var remaining = uvcTargets.size + builtInTargets.size
+        if (remaining == 0) return
         bulkStreamAction = BulkStreamAction.Stopping
         updateUiSnapshot()
-        var remaining = targetSessions.size
-        targetSessions.forEach { session ->
-                session.isPreviewEnabled = false
-                service.stopStreaming(session.fd) {
-                    runOnUiThread {
-                        if (selectedDeviceName == session.device.deviceName) {
-                            uiState = uiState.copy(previewBitmap = null)
-                        }
-                        remaining -= 1
-                        if (remaining == 0) {
-                            bulkStreamAction = null
-                        }
-                        updateUiSnapshot()
-                    }
-                }
+        uvcTargets.forEach { session ->
+            session.isPreviewEnabled = false
+            service.stopStreaming(session.fd) { finishBulkStop(--remaining) }
+        }
+        builtInTargets.forEach { session ->
+            service.persistBuiltInSettings(session.key)
+            service.stopBuiltInCamera(session.key) { finishBulkStop(--remaining) }
         }
     }
 
-    private fun applyHttpPort() {
-        val port = uiState.currentPortText.toIntOrNull() ?: 8080
-        if (port !in 1..65535) {
+    private fun finishBulkStop(remaining: Int) {
+        runOnUiThread {
+            if (remaining <= 0) bulkStreamAction = null
+            uiState = uiState.copy(previewBitmap = null)
+            updateUiSnapshot()
+        }
+    }
+
+    private fun updateBuiltInEncodeMode(index: Int) {
+        updateBuiltInSettings { settings, session ->
+            val mode = session.availableModes().getOrNull(index) ?: return@updateBuiltInSettings settings
+            if (session.isStreaming) {
+                showToast(getString(R.string.stop_stream_before_changing_settings))
+                settings
+            } else {
+                settings.copy(encodeMode = mode)
+            }
+        }
+    }
+
+    private fun updateBuiltInSettings(update: (UvcStreamingService.BuiltInSettings, UvcStreamingService.BuiltInCameraSession) -> UvcStreamingService.BuiltInSettings) {
+        val service = uvcService ?: return
+        val key = selectedStreamKey?.removePrefix(BUILTIN_PREFIX) ?: return
+        val session = service.builtInSessions[key] ?: return
+        service.updateBuiltInSettings(key, update(session.settings, session))
+        updateUiSnapshot()
+    }
+
+    private fun applyHttpPort(portText: String) {
+        val normalizedPortText = portText.filter(Char::isDigit).take(5)
+        val port = normalizedPortText.toIntOrNull()
+        if (port == null || port !in 1..65535) {
             showToast(getString(R.string.invalid_port))
             return
         }
         getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE).edit().putInt("http_port", port).apply()
+        uiState = uiState.copy(currentPortText = port.toString())
         uvcService?.updateHttpPort(port)
         updateUiSnapshot()
     }
@@ -682,14 +874,12 @@ class MainActivity : AppCompatActivity() {
     private fun requestPermission(device: UsbDevice) {
         val now = System.currentTimeMillis()
         val lastDenied = permissionCooldowns[device.deviceName] ?: 0L
-        if (now - lastDenied < cooldownMs || requestingPermissions.contains(device.deviceName)) return
+        if (now - lastDenied < 10_000L || requestingPermissions.contains(device.deviceName)) return
         requestingPermissions.add(device.deviceName)
-        logToUI("Requesting permission for ${device.deviceName}")
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         val intent = Intent(actionUsbPermission).setPackage(packageName)
-        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-        val permissionIntent = PendingIntent.getBroadcast(this, device.deviceId, intent, flags)
-        manager.requestPermission(device, permissionIntent)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        manager.requestPermission(device, PendingIntent.getBroadcast(this, device.deviceId, intent, flags))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -704,7 +894,7 @@ class MainActivity : AppCompatActivity() {
 
     private val usbDynamicReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             } else {
                 @Suppress("DEPRECATION")
@@ -712,7 +902,6 @@ class MainActivity : AppCompatActivity() {
             }
             if (intent.action == actionUsbPermission) {
                 val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                logToUI("Permission Result: ${device?.deviceName} granted=$granted")
                 device?.let {
                     requestingPermissions.remove(it.deviceName)
                     if (!granted) permissionCooldowns[it.deviceName] = System.currentTimeMillis()
@@ -724,7 +913,7 @@ class MainActivity : AppCompatActivity() {
 
     private val usbSystemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             } else {
                 @Suppress("DEPRECATION")
@@ -738,16 +927,12 @@ class MainActivity : AppCompatActivity() {
                         uvcService?.sessionsByFd?.values?.find { it.device.deviceName == detached.deviceName }?.let {
                             uvcService?.releaseCamera(it.fd)
                         }
-                        if (selectedDeviceName == detached.deviceName) {
-                            resetSelectionToHome()
-                        }
+                        if (selectedStreamKey == uvcStreamKey(detached.deviceName)) resetSelectionToHome()
                     }
                     refreshDeviceList()
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                    uiState = uiState.copy(previewBitmap = null)
-                    refreshDeviceList()
-                }
+
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDeviceList()
                 "net.d7z.net.oss.uvc.EXIT" -> finish()
             }
         }
@@ -755,7 +940,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetSelectionToHome() {
         detailRequestToken.incrementAndGet()
-        selectedDeviceName = null
+        selectedStreamKey = null
         uiState = uiState.copy(
             currentDestination = Destination.Home,
             cameraDetail = null,
@@ -770,13 +955,13 @@ class MainActivity : AppCompatActivity() {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction("net.d7z.net.oss.uvc.EXIT")
         }
-        if (Build.VERSION.SDK_INT >= 34) {
-            registerReceiver(usbSystemReceiver, systemFilter, RECEIVER_EXPORTED)
-            registerReceiver(usbDynamicReceiver, IntentFilter(actionUsbPermission), RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(usbSystemReceiver, systemFilter)
-            registerReceiver(usbDynamicReceiver, IntentFilter(actionUsbPermission))
-        }
+        ContextCompat.registerReceiver(this, usbSystemReceiver, systemFilter, ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(
+            this,
+            usbDynamicReceiver,
+            IntentFilter(actionUsbPermission),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     private fun getUvcDevices(): List<UsbDevice> {
@@ -786,13 +971,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun parseResolutionMap(formatString: String): LinkedHashMap<String, List<String>> {
+        val resolutionMap = linkedMapOf<String, List<String>>()
+        formatString.split(";").forEach { part ->
+            val segments = part.split(":")
+            if (segments.size == 2) {
+                resolutionMap[segments[0]] = segments[1].split(",").filter { it.isNotBlank() }
+            }
+        }
+        return resolutionMap
+    }
+
     private fun getLocalIpAddress(): String? = try {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-        Collections.list(interfaces).forEach { networkInterface ->
+        Collections.list(NetworkInterface.getNetworkInterfaces()).forEach { networkInterface ->
             Collections.list(networkInterface.inetAddresses).forEach { address ->
-                if (!address.isLoopbackAddress && address is Inet4Address) {
-                    return address.hostAddress
-                }
+                if (!address.isLoopbackAddress && address is Inet4Address) return address.hostAddress
             }
         }
         null
@@ -800,8 +993,24 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
+    private fun logToUI(msg: String) {
+        Log.d("UVC_APP", msg)
+        runOnUiThread {
+            if (!isActivityAlive.get()) return@runOnUiThread
+            logLines.add(0, "${System.currentTimeMillis() % 100000}: $msg")
+            while (logLines.size > 120) logLines.removeAt(logLines.lastIndex)
+            updateUiSnapshot()
+        }
+    }
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
     override fun onDestroy() {
-        uvcService?.onFrameUpdateListener = null
+        isActivityAlive.set(false)
+        detailRequestToken.incrementAndGet()
+        uvcService?.onUvcFrameUpdateListener = null
         uvcService?.onSessionCreatedListener = null
         uvcService?.onSessionsChangedListener = null
         uvcService?.onLogMessage = null
@@ -818,5 +1027,13 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         super.onDestroy()
+    }
+
+    private fun uvcStreamKey(deviceName: String): String = "$UVC_PREFIX$deviceName"
+    private fun builtInStreamKey(key: String): String = "$BUILTIN_PREFIX$key"
+
+    companion object {
+        private const val UVC_PREFIX = "uvc:"
+        private const val BUILTIN_PREFIX = "builtin:"
     }
 }

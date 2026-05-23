@@ -12,7 +12,12 @@ import net.d7z.net.oss.uvc.R
 
 sealed interface Destination {
     data object Home : Destination
-    data class Camera(val deviceName: String) : Destination
+    data class Camera(val streamKey: String) : Destination
+}
+
+enum class CameraSourceType {
+    Uvc,
+    BuiltIn
 }
 
 enum class CameraUiStatus(@param:StringRes val labelRes: Int) {
@@ -28,27 +33,57 @@ enum class BulkStreamAction {
 }
 
 data class CameraNavItem(
-    val deviceName: String,
+    val streamKey: String,
     val title: String,
     val subtitle: String,
     val cameraIndex: Int?,
+    val sourceType: CameraSourceType,
     val status: CameraUiStatus
 )
 
+data class BuiltInControlsUi(
+    val encodeModeOptions: List<String>,
+    val selectedEncodeModeIndex: Int,
+    val actualEncoding: String,
+    val autofocusSupported: Boolean,
+    val focusDistance: Float,
+    val focusDistanceMax: Float,
+    val focusDistanceLabel: String,
+    val autoExposureSupported: Boolean,
+    val exposureCompensation: Float,
+    val exposureCompMin: Float,
+    val exposureCompMax: Float,
+    val exposureCompSteps: Int,
+    val exposureCompLabel: String,
+    val exposureCompRangeText: String,
+    val awbSupported: Boolean,
+    val awbEnabled: Boolean,
+    val zoomRatio: Float,
+    val zoomMin: Float,
+    val zoomMax: Float,
+    val zoomLabel: String,
+    val zoomRangeText: String,
+    val torchSupported: Boolean,
+    val torchEnabled: Boolean
+)
+
 data class CameraDetailUi(
-    val deviceName: String,
+    val streamKey: String,
     val title: String,
     val subtitle: String,
     val cameraIndex: Int?,
+    val sourceType: CameraSourceType,
     val status: CameraUiStatus,
     val isStreaming: Boolean,
     val isTransitioning: Boolean,
     val isStopping: Boolean,
+    val previewSupported: Boolean,
     val isPreviewEnabled: Boolean,
     val resolutionOptions: List<String>,
     val selectedResolutionIndex: Int,
     val fpsOptions: List<String>,
     val selectedFpsIndex: Int,
+    val builtinControls: BuiltInControlsUi? = null,
     val technicalFacts: List<Pair<String, String>>
 )
 
@@ -71,6 +106,7 @@ data class MainUiState(
     val currentPortText: String = "8080",
     val connectedCount: Int = 0,
     val streamingCount: Int = 0,
+    val filterBuiltInCameras: Boolean = true,
     val bulkStreamAction: BulkStreamAction? = null,
     val logLines: List<String> = emptyList()
 ) {
@@ -97,11 +133,17 @@ data class MainUiCallbacks(
     val onStopAllStreaming: () -> Unit,
     val onSelectHome: () -> Unit,
     val onSelectCamera: (String) -> Unit,
-    val onApplyPort: () -> Unit,
-    val onPortChanged: (String) -> Unit,
+    val onApplyPort: (String) -> Unit,
+    val onFilterBuiltInCamerasChanged: (Boolean) -> Unit,
     val onTogglePreview: (Boolean) -> Unit,
     val onResolutionSelected: (Int) -> Unit,
     val onFpsSelected: (Int) -> Unit,
     val onToggleStreaming: () -> Unit,
+    val onBuiltInEncodeModeSelected: (Int) -> Unit,
+    val onBuiltInFocusDistanceChanged: (Float) -> Unit,
+    val onBuiltInExposureCompChanged: (Float) -> Unit,
+    val onBuiltInAwbChanged: (Boolean) -> Unit,
+    val onBuiltInZoomChanged: (Float) -> Unit,
+    val onBuiltInTorchChanged: (Boolean) -> Unit,
     val onClearLogs: () -> Unit
 )

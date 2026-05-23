@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -54,10 +53,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import net.d7z.net.oss.uvc.R
-import net.d7z.net.oss.uvc.ui.model.CameraUiStatus
 import net.d7z.net.oss.uvc.ui.model.CameraNavItem
+import net.d7z.net.oss.uvc.ui.model.CameraUiStatus
 
 data class StatusTone(
     val containerColor: Color,
@@ -132,23 +130,35 @@ fun SummaryCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                Text(value, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    value,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontFamily = FontFamily.Serif,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
@@ -193,7 +203,7 @@ fun PreviewHeroCard(
     val previewContent = if (darkSurface) colorScheme.onTertiaryContainer else Color(0xFF0B395D)
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -202,7 +212,7 @@ fun PreviewHeroCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 7.4f)
-                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     .background(
                         brush = Brush.linearGradient(
                             colors = previewGradient
@@ -219,10 +229,13 @@ fun PreviewHeroCard(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(22.dp),
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             StatusChip(
                                 text = stringResource(status.labelRes),
                                 containerColor = statusTone.containerColor,
@@ -235,11 +248,21 @@ fun PreviewHeroCard(
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(heroTitle, color = placeholderTitleColor, fontSize = 30.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
+                            Text(
+                                heroTitle,
+                                color = placeholderTitleColor,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Serif,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 heroSubtitle,
                                 color = placeholderBodyColor,
-                                style = MaterialTheme.typography.bodyLarge
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -249,13 +272,12 @@ fun PreviewHeroCard(
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(18.dp),
+                            .padding(14.dp),
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.28f)
                     ) {
                         FilledIconButton(
                             onClick = onTogglePreview,
-                            modifier = Modifier.size(64.dp),
                             colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
                                 containerColor = colorScheme.surface.copy(alpha = 0.92f),
                                 contentColor = colorScheme.onSurface
@@ -263,8 +285,9 @@ fun PreviewHeroCard(
                         ) {
                             Icon(
                                 imageVector = if (previewEnabled) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (previewEnabled) stringResource(R.string.disable_preview) else stringResource(R.string.enable_preview),
-                                modifier = Modifier.size(32.dp)
+                                contentDescription = if (previewEnabled) stringResource(R.string.disable_preview) else stringResource(
+                                    R.string.enable_preview
+                                )
                             )
                         }
                     }
@@ -274,7 +297,7 @@ fun PreviewHeroCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -282,8 +305,20 @@ fun PreviewHeroCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(cardTitle, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                    Text(cardSubtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        cardTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        cardSubtitle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 FilterChip(
                     selected = status == CameraUiStatus.Streaming,
@@ -305,12 +340,20 @@ fun PreviewHeroCard(
 fun EventLogPanel(logLines: List<String>, onClearLogs: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.event_stream), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.event_stream),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif
+                )
                 TextButton(onClick = onClearLogs) { Text(stringResource(R.string.clear)) }
             }
             LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,7 +374,7 @@ fun DrawerCameraItem(
     NavigationDrawerItem(
         modifier = Modifier.fillMaxWidth(),
         label = {
-            Column(modifier = Modifier.widthIn(max = 220.dp)) {
+            Column {
                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     item.subtitle,

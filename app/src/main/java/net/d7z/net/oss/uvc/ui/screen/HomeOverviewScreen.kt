@@ -5,34 +5,39 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.d7z.net.oss.uvc.R
 import net.d7z.net.oss.uvc.ui.component.EventLogPanel
@@ -50,6 +55,47 @@ fun HomeOverviewScreen(
     callbacks: MainUiCallbacks,
     modifier: Modifier = Modifier
 ) {
+    val portDialogOpen = remember { mutableStateOf(false) }
+    val portDraft = remember { mutableStateOf(state.currentPortText) }
+
+    if (portDialogOpen.value) {
+        AlertDialog(
+            onDismissRequest = { portDialogOpen.value = false },
+            title = { Text(stringResource(R.string.network_endpoint)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        stringResource(R.string.network_endpoint_description),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = portDraft.value,
+                        onValueChange = { portDraft.value = it.filter(Char::isDigit).take(5) },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.http_port)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        callbacks.onApplyPort(portDraft.value)
+                        val port = portDraft.value.toIntOrNull()
+                        if (port != null && port in 1..65535) portDialogOpen.value = false
+                    }
+                ) {
+                    Text(stringResource(R.string.apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { portDialogOpen.value = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -65,7 +111,6 @@ fun HomeOverviewScreen(
             state.summaryMetrics.forEach { metric ->
                 SummaryCard(
                     modifier = Modifier
-                        .widthIn(min = 220.dp)
                         .weight(1f),
                     label = stringResource(metric.labelRes),
                     value = metric.value,
@@ -78,37 +123,82 @@ fun HomeOverviewScreen(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(stringResource(R.string.network_endpoint), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                Text(stringResource(R.string.network_endpoint_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AssistChip(
-                    onClick = {},
-                    enabled = false,
-                    label = { Text(state.httpUrlText, fontFamily = FontFamily.Monospace) },
-                    leadingIcon = { Icon(Icons.Rounded.Lan, contentDescription = null) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        disabledLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        disabledLeadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = state.currentPortText,
-                        onValueChange = callbacks.onPortChanged,
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.http_port)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    Text(
+                        stringResource(R.string.filter_builtin_cameras),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = FontFamily.Serif
                     )
-                    FilledTonalButton(onClick = callbacks.onApplyPort, modifier = Modifier.height(56.dp)) {
-                        Text(stringResource(R.string.apply))
-                    }
+                    Text(
+                        stringResource(R.string.filter_builtin_cameras_description),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Switch(
+                    checked = state.filterBuiltInCameras,
+                    onCheckedChange = callbacks.onFilterBuiltInCamerasChanged
+                )
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.network_endpoint),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Serif
+                    )
+                    AssistChip(
+                        onClick = {},
+                        enabled = false,
+                        label = {
+                            Text(
+                                state.httpUrlText,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Lan, contentDescription = null) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            disabledLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            disabledLeadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        portDraft.value = state.currentPortText
+                        portDialogOpen.value = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null)
+                    Text(stringResource(R.string.edit), modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
@@ -117,12 +207,21 @@ fun HomeOverviewScreen(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(stringResource(R.string.connection_deck), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                Text(state.streamStatusText, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.connection_deck),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif
+                )
+                Text(
+                    state.streamStatusText,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val startingAll = state.bulkStreamAction == BulkStreamAction.Starting
                     val stoppingAll = state.bulkStreamAction == BulkStreamAction.Stopping
@@ -156,7 +255,10 @@ fun HomeOverviewScreen(
                     }
                 }
                 if (state.cameraNavItems.isEmpty()) {
-                    Text(stringResource(R.string.no_camera_sessions_active), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.no_camera_sessions_active),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
                     state.cameraNavItems.forEach { item ->
                         Column(
@@ -169,7 +271,13 @@ fun HomeOverviewScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val statusTone = rememberStatusTone(item.status)
-                                Text(item.title, fontFamily = FontFamily.Serif)
+                                Text(
+                                    item.title,
+                                    modifier = Modifier.weight(1f),
+                                    fontFamily = FontFamily.Serif,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 StatusChip(
                                     text = stringResource(item.status.labelRes),
                                     containerColor = statusTone.containerColor,

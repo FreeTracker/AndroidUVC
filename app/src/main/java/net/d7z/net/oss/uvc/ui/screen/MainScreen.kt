@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
@@ -37,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -60,15 +58,14 @@ fun MainScreen(
 ) {
     val drawerState = rememberDrawerState(initialValue = androidx.compose.material3.DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val configuration = LocalConfiguration.current
-    val wideLayout = configuration.screenWidthDp >= 900
-    val selectedName = (state.currentDestination as? Destination.Camera)?.deviceName
+    val selectedName = (state.currentDestination as? Destination.Camera)?.streamKey
     val onHome = state.currentDestination == Destination.Home
     val cameraDetail = state.cameraDetail
 
     val heroTitle = when {
         cameraDetail == null -> ""
         !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped)
+        !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported)
         !cameraDetail.isPreviewEnabled -> stringResource(R.string.preview_state_disabled)
         state.previewBitmap == null -> stringResource(R.string.preview_state_waiting)
         else -> cameraDetail.title
@@ -76,6 +73,7 @@ fun MainScreen(
     val heroSubtitle = when {
         cameraDetail == null -> ""
         !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped_body)
+        !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported_body)
         !cameraDetail.isPreviewEnabled -> stringResource(R.string.preview_state_disabled_body)
         state.previewBitmap == null -> stringResource(R.string.preview_state_waiting_body)
         else -> cameraDetail.subtitle
@@ -90,9 +88,7 @@ fun MainScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier
-                    .padding(end = 24.dp)
-                    .widthIn(max = 360.dp),
+                modifier = Modifier.padding(end = 24.dp),
                 drawerContainerColor = MaterialTheme.colorScheme.surface
             ) {
                 DrawerPanel(
@@ -101,8 +97,8 @@ fun MainScreen(
                         callbacks.onSelectHome()
                         scope.launch { drawerState.close() }
                     },
-                    onCameraSelected = { deviceName ->
-                        callbacks.onSelectCamera(deviceName)
+                    onCameraSelected = { streamKey ->
+                        callbacks.onSelectCamera(streamKey)
                         scope.launch { drawerState.close() }
                     },
                     onAboutSelected = {
@@ -111,18 +107,18 @@ fun MainScreen(
                     }
                 )
             }
-        },
-        gesturesEnabled = !wideLayout
+        }
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 CenterAlignedTopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                        actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     navigationIcon = {
                         IconButton(onClick = {
@@ -142,7 +138,9 @@ fun MainScreen(
                                     state.previewSubtitle
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -158,8 +156,8 @@ fun MainScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!onHome) {
                     PreviewHeroCard(
@@ -170,7 +168,7 @@ fun MainScreen(
                         heroSubtitle = heroSubtitle,
                         status = previewStatus,
                         previewEnabled = state.cameraDetail?.isPreviewEnabled == true,
-                        showPreviewControl = true,
+                        showPreviewControl = state.cameraDetail?.previewSupported == true,
                         onTogglePreview = {
                             state.cameraDetail?.let { callbacks.onTogglePreview(!it.isPreviewEnabled) }
                         }
@@ -188,6 +186,7 @@ fun MainScreen(
                             callbacks = callbacks,
                             modifier = Modifier.fillMaxSize()
                         )
+
                         is Destination.Camera -> CameraDetailScreen(
                             selectedName = selectedName,
                             state = state,
@@ -234,7 +233,11 @@ private fun DrawerPanel(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.control_deck), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
+                Text(
+                    stringResource(R.string.control_deck),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif
+                )
                 Text(
                     stringResource(R.string.drawer_description),
                     style = MaterialTheme.typography.bodyMedium,
@@ -278,14 +281,14 @@ private fun DrawerPanel(
             }
         } else {
             androidx.compose.foundation.lazy.LazyColumn(
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(state.cameraNavItems, key = { it.deviceName }) { item ->
+                items(state.cameraNavItems, key = { it.streamKey }) { item ->
                     DrawerCameraItem(
                         item = item,
-                        selected = state.currentDestination == Destination.Camera(item.deviceName),
-                        onClick = { onCameraSelected(item.deviceName) }
+                        selected = state.currentDestination == Destination.Camera(item.streamKey),
+                        onClick = { onCameraSelected(item.streamKey) }
                     )
                 }
             }

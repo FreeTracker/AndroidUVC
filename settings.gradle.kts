@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AndroidUVC"
+rootProject.name = "AndroidCamera"
 include(":app")

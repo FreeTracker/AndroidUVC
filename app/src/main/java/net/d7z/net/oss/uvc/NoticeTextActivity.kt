@@ -7,7 +7,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import net.d7z.net.oss.uvc.ui.screen.NoticeTextScreen
-import net.d7z.net.oss.uvc.ui.theme.UvcComposeTheme
+import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 
 class NoticeTextActivity : AppCompatActivity() {
 
@@ -20,7 +20,7 @@ class NoticeTextActivity : AppCompatActivity() {
         val noticeText = intent.getStringExtra(EXTRA_NOTICE_TEXT).orEmpty()
 
         setContent {
-            UvcComposeTheme {
+            CameraComposeTheme {
                 NoticeTextScreen(
                     title = title,
                     sourceUrl = sourceUrl,

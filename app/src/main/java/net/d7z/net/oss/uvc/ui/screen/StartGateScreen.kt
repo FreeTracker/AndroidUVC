@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Usb
@@ -30,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.d7z.net.oss.uvc.R
 import net.d7z.net.oss.uvc.ui.model.StartGateUiState
@@ -72,16 +76,18 @@ fun StartGateScreen(
                 )
             )
             .navigationBarsPadding()
-            .padding(20.dp)
+            .imePadding()
+            .padding(14.dp)
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .widthIn(max = 720.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 76.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     stringResource(R.string.app_title_short),
                     style = MaterialTheme.typography.displaySmall,
@@ -107,6 +113,17 @@ fun StartGateScreen(
             )
 
             PermissionStatusCard(
+                icon = Icons.Rounded.CheckCircle,
+                title = stringResource(R.string.battery_optimization_title),
+                description = if (state.batteryOptimizationIgnored) {
+                    stringResource(R.string.permissions_ready)
+                } else {
+                    stringResource(R.string.battery_optimization_needed)
+                },
+                ready = state.batteryOptimizationIgnored
+            )
+
+            PermissionStatusCard(
                 icon = Icons.Rounded.Usb,
                 title = stringResource(R.string.usb_permissions_title),
                 description = when {
@@ -116,19 +133,25 @@ fun StartGateScreen(
                 },
                 ready = state.usbPermissionsGranted
             )
+        }
 
-            FilledTonalButton(
-                onClick = onContinue,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = when {
-                        state.runtimePermissionsGranted && state.usbPermissionsGranted -> stringResource(R.string.open_dashboard)
-                        state.runtimePermissionsGranted -> stringResource(R.string.grant_usb_access)
-                        else -> stringResource(R.string.grant_permissions)
-                    }
-                )
-            }
+        FilledTonalButton(
+            onClick = onContinue,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Text(
+                text = when {
+                    state.runtimePermissionsGranted && state.batteryOptimizationIgnored && state.usbPermissionsGranted -> stringResource(
+                        R.string.open_dashboard
+                    )
+
+                    state.runtimePermissionsGranted && state.batteryOptimizationIgnored -> stringResource(R.string.grant_usb_access)
+                    state.runtimePermissionsGranted -> stringResource(R.string.ignore_battery_optimization)
+                    else -> stringResource(R.string.grant_permissions)
+                }
+            )
         }
     }
 }
@@ -143,21 +166,33 @@ private fun PermissionStatusCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(28.dp)
+        shape = RoundedCornerShape(22.dp)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
             Text(
                 text = description,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

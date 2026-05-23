@@ -9,8 +9,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
@@ -21,7 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import net.d7z.net.oss.uvc.ui.model.StartGateUiState
 import net.d7z.net.oss.uvc.ui.screen.StartGateScreen
-import net.d7z.net.oss.uvc.ui.theme.UvcComposeTheme
+import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 
 class StartActivity : AppCompatActivity() {
 
@@ -45,21 +48,23 @@ class StartActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         // 1. 立即检查：如果权限都 OK，直接静默跳转，不加载 UI
-        if (allPermissionsGranted() && allUsbPermissionsGranted()) {
+        if (allPermissionsGranted() && isIgnoringBatteryOptimizations() && allUsbPermissionsGranted()) {
             startMainActivity()
             return
         }
 
         refreshUiState()
         setContent {
-            UvcComposeTheme {
+            CameraComposeTheme {
                 StartGateScreen(
                     state = uiState,
                     onContinue = {
                         if (!allPermissionsGranted()) {
                             requestRuntimePermissions()
+                        } else if (!isIgnoringBatteryOptimizations()) {
+                            requestIgnoreBatteryOptimizations()
                         } else {
                             showUsbPermissionDialog()
                         }
@@ -78,18 +83,21 @@ class StartActivity : AppCompatActivity() {
         }
 
         val filter = IntentFilter(ACTION_USB_PERMISSION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(usbReceiver, filter)
-        }
+        ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUiState()
+        checkAllAndNavigate()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         try {
             unregisterReceiver(usbReceiver)
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
     }
 
     private fun allPermissionsGranted(): Boolean {
@@ -103,25 +111,25 @@ class StartActivity : AppCompatActivity() {
     private fun isQuestDevice(): Boolean {
         val manufacturer = Build.MANUFACTURER
         val model = Build.MODEL
-        return manufacturer.contains("Oculus", ignoreCase = true) || 
-               manufacturer.contains("Meta", ignoreCase = true) ||
-               model.contains("Quest", ignoreCase = true)
+        return manufacturer.contains("Oculus", ignoreCase = true) ||
+                manufacturer.contains("Meta", ignoreCase = true) ||
+                model.contains("Quest", ignoreCase = true)
     }
 
     private fun allUsbPermissionsGranted(): Boolean {
         val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         val uvcDevices = getUvcDevices()
-        if (uvcDevices.isEmpty()) return true 
+        if (uvcDevices.isEmpty()) return true
         return uvcDevices.all { usbManager.hasPermission(it) }
     }
 
     private fun getRequiredRuntimePermissions(): Array<String> {
         val permissions = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-        
+
         if (isQuestDevice()) {
             permissions.add("horizonos.permission.USB_CAMERA")
         }
-        
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -132,19 +140,48 @@ class StartActivity : AppCompatActivity() {
         ActivityCompat.requestPermissions(this, getRequiredRuntimePermissions(), REQUEST_CODE_PERMISSIONS)
     }
 
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return powerManager.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        if (isIgnoringBatteryOptimizations()) {
+            checkAllAndNavigate()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            checkAllAndNavigate()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            Log.w("StartActivity", "Battery optimization request failed, opening settings.", e)
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
     private fun requestUsbPermissions() {
         val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         val uvcDevices = getUvcDevices()
         val firstUnauthorized = uvcDevices.find { !usbManager.hasPermission(it) }
-        
+
         if (firstUnauthorized != null) {
             if (isRequestingUsb) return
             isRequestingUsb = true
             refreshUiState()
-            
+
             val intent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-            
+            val flags =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+
             val permissionIntent = PendingIntent.getBroadcast(this, firstUnauthorized.deviceId, intent, flags)
             Log.d("StartActivity", "Requesting USB permission for: ${firstUnauthorized.deviceName}")
             usbManager.requestPermission(firstUnauthorized, permissionIntent)
@@ -170,8 +207,9 @@ class StartActivity : AppCompatActivity() {
         if (requestCode == REQUEST_CODE_PERMISSIONS) {
             refreshUiState()
             if (allPermissionsGranted()) {
-                // 如果运行权限通过，且没有待授权 USB 或已全部授权 USB，则跳转
-                if (allUsbPermissionsGranted()) {
+                if (!isIgnoringBatteryOptimizations()) {
+                    requestIgnoreBatteryOptimizations()
+                } else if (allUsbPermissionsGranted()) {
                     startMainActivity()
                 } else {
                     showUsbPermissionDialog()
@@ -182,7 +220,7 @@ class StartActivity : AppCompatActivity() {
 
     private fun checkAllAndNavigate() {
         refreshUiState()
-        if (allPermissionsGranted() && allUsbPermissionsGranted()) {
+        if (allPermissionsGranted() && isIgnoringBatteryOptimizations() && allUsbPermissionsGranted()) {
             startMainActivity()
         }
     }
@@ -190,6 +228,7 @@ class StartActivity : AppCompatActivity() {
     private fun refreshUiState() {
         uiState = StartGateUiState(
             runtimePermissionsGranted = allPermissionsGranted(),
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(),
             usbPermissionsGranted = allUsbPermissionsGranted(),
             requestingUsb = isRequestingUsb,
             showUsbPermissionDialog = shouldShowUsbPermissionDialog

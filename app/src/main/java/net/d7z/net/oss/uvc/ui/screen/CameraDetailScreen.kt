@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -21,9 +20,12 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -32,11 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.d7z.net.oss.uvc.R
 import net.d7z.net.oss.uvc.ui.component.EventLogPanel
 import net.d7z.net.oss.uvc.ui.component.rememberStatusTone
 import net.d7z.net.oss.uvc.ui.component.StatusChip
+import net.d7z.net.oss.uvc.ui.model.BuiltInControlsUi
+import net.d7z.net.oss.uvc.ui.model.CameraSourceType
 import net.d7z.net.oss.uvc.ui.model.MainUiCallbacks
 import net.d7z.net.oss.uvc.ui.model.MainUiState
 
@@ -49,14 +54,21 @@ fun CameraDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val detail = state.cameraDetail
-    if (detail == null || detail.deviceName != selectedName) {
+    if (detail == null || detail.streamKey != selectedName) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.camera_pending), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                Text(stringResource(R.string.camera_pending_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.camera_pending),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif
+                )
+                Text(
+                    stringResource(R.string.camera_pending_description),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedButton(onClick = callbacks.onSelectHome) { Text(stringResource(R.string.back_home)) }
             }
         }
@@ -66,6 +78,7 @@ fun CameraDetailScreen(
     val resolutionMenuExpanded = remember { mutableStateOf(false) }
     val fpsMenuExpanded = remember { mutableStateOf(false) }
     val statusTone = rememberStatusTone(detail.status)
+    val canChangeFps = !detail.isTransitioning && (!detail.isStreaming || detail.sourceType == CameraSourceType.BuiltIn)
 
     Column(
         modifier = modifier
@@ -78,15 +91,26 @@ fun CameraDetailScreen(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(detail.title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                        Text(detail.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            detail.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontFamily = FontFamily.Serif,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            detail.subtitle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     StatusChip(
                         text = stringResource(detail.status.labelRes),
@@ -107,13 +131,17 @@ fun CameraDetailScreen(
                                 resolutionMenuExpanded.value = !resolutionMenuExpanded.value
                             }
                         },
-                        modifier = Modifier.widthIn(min = 220.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
                     ) {
                         OutlinedTextField(
                             value = detail.resolutionOptions.getOrNull(detail.selectedResolutionIndex).orEmpty(),
                             onValueChange = {},
                             modifier = Modifier
-                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !detail.isStreaming && !detail.isTransitioning)
+                                .menuAnchor(
+                                    ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                                    enabled = !detail.isStreaming && !detail.isTransitioning
+                                )
                                 .fillMaxWidth(),
                             label = { Text(stringResource(R.string.resolution_hint)) },
                             trailingIcon = {
@@ -141,24 +169,28 @@ fun CameraDetailScreen(
                     ExposedDropdownMenuBox(
                         expanded = fpsMenuExpanded.value,
                         onExpandedChange = {
-                            if (!detail.isStreaming && !detail.isTransitioning) {
+                            if (canChangeFps) {
                                 fpsMenuExpanded.value = !fpsMenuExpanded.value
                             }
                         },
-                        modifier = Modifier.widthIn(min = 160.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
                     ) {
                         OutlinedTextField(
                             value = detail.fpsOptions.getOrNull(detail.selectedFpsIndex).orEmpty(),
                             onValueChange = {},
                             modifier = Modifier
-                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !detail.isStreaming && !detail.isTransitioning)
+                                .menuAnchor(
+                                    ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                                    enabled = canChangeFps
+                                )
                                 .fillMaxWidth(),
                             label = { Text(stringResource(R.string.fps_hint)) },
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = fpsMenuExpanded.value)
                             },
                             readOnly = true,
-                            enabled = !detail.isStreaming && !detail.isTransitioning
+                            enabled = canChangeFps
                         )
                         DropdownMenu(
                             expanded = fpsMenuExpanded.value,
@@ -206,12 +238,20 @@ fun CameraDetailScreen(
             }
         }
 
+        detail.builtinControls?.let { controls ->
+            BuiltInControlsCard(controls = controls, detailIsStreaming = detail.isStreaming, callbacks = callbacks)
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.technical_profile), style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.technical_profile),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = FontFamily.Serif
+                )
                 detail.technicalFacts.forEach { (label, value) ->
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -229,5 +269,177 @@ fun CameraDetailScreen(
         }
 
         EventLogPanel(logLines = state.logLines, onClearLogs = callbacks.onClearLogs)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BuiltInControlsCard(
+    controls: BuiltInControlsUi,
+    detailIsStreaming: Boolean,
+    callbacks: MainUiCallbacks
+) {
+    val encodeMenuExpanded = remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                stringResource(R.string.builtin_controls),
+                style = MaterialTheme.typography.titleLarge,
+                fontFamily = FontFamily.Serif
+            )
+            Text(
+                text = stringResource(R.string.actual_encoding_format, controls.actualEncoding),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = 2
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = encodeMenuExpanded.value,
+                    onExpandedChange = { if (!detailIsStreaming) encodeMenuExpanded.value = !encodeMenuExpanded.value },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = controls.encodeModeOptions.getOrNull(controls.selectedEncodeModeIndex).orEmpty(),
+                        onValueChange = {},
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !detailIsStreaming)
+                            .fillMaxWidth(),
+                        label = { Text(stringResource(R.string.hardware_acceleration_mode)) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = encodeMenuExpanded.value) },
+                        readOnly = true,
+                        enabled = !detailIsStreaming
+                    )
+                    DropdownMenu(
+                        expanded = encodeMenuExpanded.value,
+                        onDismissRequest = { encodeMenuExpanded.value = false }) {
+                        controls.encodeModeOptions.forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    callbacks.onBuiltInEncodeModeSelected(index)
+                                    encodeMenuExpanded.value = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+            }
+
+            HorizontalDivider()
+
+            BuiltInSliderRow(
+                title = stringResource(R.string.focus_distance_format, controls.focusDistanceLabel),
+                value = controls.focusDistance.coerceIn(0f, controls.focusDistanceMax.coerceAtLeast(0f)),
+                valueRange = 0f..controls.focusDistanceMax.coerceAtLeast(1f),
+                enabled = controls.autofocusSupported,
+                steps = 0,
+                onValueChange = callbacks.onBuiltInFocusDistanceChanged
+            )
+
+            BuiltInSliderRow(
+                title = stringResource(R.string.exposure_compensation_format, controls.exposureCompLabel),
+                value = if (controls.exposureCompMin < controls.exposureCompMax) {
+                    controls.exposureCompensation.coerceIn(controls.exposureCompMin, controls.exposureCompMax)
+                } else {
+                    controls.exposureCompMin
+                },
+                valueRange = controls.exposureCompMin..(if (controls.exposureCompMax > controls.exposureCompMin) {
+                    controls.exposureCompMax
+                } else {
+                    controls.exposureCompMin + 1f
+                }),
+                enabled = controls.autoExposureSupported && controls.exposureCompMin < controls.exposureCompMax,
+                steps = controls.exposureCompSteps,
+                onValueChange = callbacks.onBuiltInExposureCompChanged,
+                supportingText = stringResource(R.string.exposure_range_format, controls.exposureCompRangeText)
+            )
+            BuiltInSwitchRow(
+                title = stringResource(R.string.auto_white_balance),
+                checked = controls.awbEnabled,
+                enabled = controls.awbSupported,
+                onCheckedChange = callbacks.onBuiltInAwbChanged
+            )
+            BuiltInSliderRow(
+                title = stringResource(R.string.zoom_ratio_format, controls.zoomLabel),
+                value = if (controls.zoomMin < controls.zoomMax) {
+                    controls.zoomRatio.coerceIn(controls.zoomMin, controls.zoomMax)
+                } else {
+                    controls.zoomMin
+                },
+                valueRange = controls.zoomMin..(if (controls.zoomMax > controls.zoomMin) {
+                    controls.zoomMax
+                } else {
+                    controls.zoomMin + 1f
+                }),
+                enabled = controls.zoomMax > controls.zoomMin,
+                steps = 0,
+                onValueChange = callbacks.onBuiltInZoomChanged,
+                supportingText = stringResource(R.string.zoom_range_format, controls.zoomRangeText)
+            )
+            BuiltInSwitchRow(
+                title = stringResource(R.string.torch),
+                checked = controls.torchEnabled,
+                enabled = controls.torchSupported,
+                onCheckedChange = callbacks.onBuiltInTorchChanged
+            )
+        }
+    }
+}
+
+@Composable
+private fun BuiltInSliderRow(
+    title: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    supportingText: String? = null
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            title,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth()
+        )
+        supportingText?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun BuiltInSwitchRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
