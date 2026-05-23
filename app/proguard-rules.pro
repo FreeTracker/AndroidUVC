@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Native code uses static JNI symbols and resolves this callback by name.
+-keep class net.d7z.net.oss.uvc.UvcStreamingService {
+    native <methods>;
+    void onFrameReady(int, int, java.lang.String, int, int);
+}
