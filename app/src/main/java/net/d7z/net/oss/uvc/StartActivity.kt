@@ -28,8 +28,6 @@ import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 
 class StartActivity : AppCompatActivity() {
 
-    private val REQUEST_CODE_PERMISSIONS = 1001
-    private val ACTION_USB_PERMISSION = "net.d7z.net.oss.uvc.USB_PERMISSION"
     private var isRequestingUsb = false
     private var shouldShowUsbPermissionDialog = false
     private var uiState by mutableStateOf(StartGateUiState())
@@ -96,7 +94,7 @@ class StartActivity : AppCompatActivity() {
         super.onDestroy()
         try {
             unregisterReceiver(usbReceiver)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
     }
 
@@ -141,17 +139,12 @@ class StartActivity : AppCompatActivity() {
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         return powerManager.isIgnoringBatteryOptimizations(packageName)
     }
 
     private fun requestIgnoreBatteryOptimizations() {
         if (isIgnoringBatteryOptimizations()) {
-            checkAllAndNavigate()
-            return
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             checkAllAndNavigate()
             return
         }
@@ -180,7 +173,11 @@ class StartActivity : AppCompatActivity() {
 
             val intent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
             val flags =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_IMMUTABLE
+                }
 
             val permissionIntent = PendingIntent.getBroadcast(this, firstUnauthorized.deviceId, intent, flags)
             Log.d("StartActivity", "Requesting USB permission for: ${firstUnauthorized.deviceName}")
@@ -248,5 +245,10 @@ class StartActivity : AppCompatActivity() {
         Log.d("StartActivity", "Navigating to MainActivity")
         startActivity(Intent(this, MainActivity::class.java))
         finish()
+    }
+
+    companion object {
+        private const val REQUEST_CODE_PERMISSIONS = 1001
+        private const val ACTION_USB_PERMISSION = "net.d7z.net.oss.uvc.USB_PERMISSION"
     }
 }

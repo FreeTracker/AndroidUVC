@@ -46,8 +46,8 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
@@ -71,7 +71,7 @@ class UvcStreamingService : Service() {
 
     enum class BuiltInVideoCodec(val label: String, val mimeType: String, val tsStreamType: Int) {
         HEVC("HEVC", MediaFormat.MIMETYPE_VIDEO_HEVC, 0x24),
-        AV1("AV1", MediaFormat.MIMETYPE_VIDEO_AV1, 0xD2),
+        AV1("AV1", "video/av01", 0xD2),
         H264("H.264", MediaFormat.MIMETYPE_VIDEO_AVC, 0x1B)
     }
 
@@ -110,7 +110,7 @@ class UvcStreamingService : Service() {
         val range: Range<Int>
     ) {
         val fps: Int = range.upper
-        val label: String = if (range.lower == range.upper) range.upper.toString() else "${range.lower}-${range.upper}"
+        val label: String = range.upper.toString()
     }
 
     data class BuiltInProfile(
@@ -121,8 +121,7 @@ class UvcStreamingService : Service() {
         val videoCodec: BuiltInVideoCodec? = mode.videoCodec
     ) {
         val fps: Int = fpsRange.upper
-        val fpsLabel: String =
-            if (fpsRange.lower == fpsRange.upper) fpsRange.upper.toString() else "${fpsRange.lower}-${fpsRange.upper}"
+        val fpsLabel: String = fpsRange.upper.toString()
         val streamExtension: String = "ts"
         val streamMimeType: String = "video/mp2t"
     }
@@ -132,19 +131,18 @@ class UvcStreamingService : Service() {
         val capabilities: MediaCodecInfo.CodecCapabilities
     )
 
-    data class FrameSnapshot(
+    class FrameSnapshot(
         val id: Long,
-        val bytes: ByteArray,
-        val timestampMs: Long
+        val bytes: ByteArray
     )
 
-    data class EncodedChunkSnapshot(
+    class EncodedChunkSnapshot(
         val id: Long,
         val bytes: ByteArray,
         val isKeyFrame: Boolean
     )
 
-    data class VideoAccessUnit(
+    class VideoAccessUnit(
         val bytes: ByteArray,
         val isKeyFrame: Boolean
     )
@@ -154,13 +152,11 @@ class UvcStreamingService : Service() {
         private val lock = java.lang.Object()
         private var frameId = 0L
         private var jpegBytes = ByteArray(0)
-        private var timestampMs = 0L
 
         fun publish(bytes: ByteArray) {
             synchronized(lock) {
                 jpegBytes = bytes
                 frameId += 1
-                timestampMs = System.currentTimeMillis()
                 lock.notifyAll()
             }
         }
@@ -178,7 +174,7 @@ class UvcStreamingService : Service() {
                         return null
                     }
                 }
-                return FrameSnapshot(frameId, jpegBytes, timestampMs)
+                return FrameSnapshot(frameId, jpegBytes)
             }
         }
     }
@@ -408,7 +404,7 @@ class UvcStreamingService : Service() {
         }
     }
 
-    inner class CameraSession(
+    class CameraSession(
         val index: Int,
         val fd: Int,
         val device: UsbDevice,
@@ -455,12 +451,28 @@ class UvcStreamingService : Service() {
 
         @Volatile
         var actualProfile: BuiltInProfile? = null
+
+        @Volatile
+        var actualOutputWidth: Int = 0
+
+        @Volatile
+        var actualOutputHeight: Int = 0
+
+        @Volatile
+        var actualOutputFps: Double = 0.0
+
+        private var outputStatsFirstPtsUs = Long.MIN_VALUE
+        private var outputStatsLastPtsUs = Long.MIN_VALUE
+        private var outputStatsFrameCount = 0L
+        private val outputStatsLock = Any()
+
         var selectedResPos: Int =
             supportedSizes().indexOfFirst { it.width == settings.width && it.height == settings.height }
                 .coerceAtLeast(0)
         var selectedFpsPos: Int = supportedFpsOptions()
             .indexOfFirst { it.range.lower == settings.fpsRangeLower && it.range.upper == settings.fpsRangeUpper }
-            .coerceAtLeast(0)
+            .takeIf { it >= 0 }
+            ?: supportedFpsOptions().indexOfFirst { it.fps == settings.fps }.coerceAtLeast(0)
         var cameraThread: HandlerThread? = null
         var cameraHandler: Handler? = null
         var cameraDevice: CameraDevice? = null
@@ -472,6 +484,39 @@ class UvcStreamingService : Service() {
         var tsMuxer: MpegTsMuxer? = null
         val isStreaming: Boolean
             get() = state == SessionState.STREAMING
+
+        fun resetActualOutputStats(width: Int = 0, height: Int = 0) {
+            synchronized(outputStatsLock) {
+                actualOutputWidth = width
+                actualOutputHeight = height
+                actualOutputFps = 0.0
+                outputStatsFirstPtsUs = Long.MIN_VALUE
+                outputStatsLastPtsUs = Long.MIN_VALUE
+                outputStatsFrameCount = 0L
+            }
+        }
+
+        fun updateActualOutputStats(ptsUs: Long, width: Int, height: Int) {
+            synchronized(outputStatsLock) {
+                if (width > 0) actualOutputWidth = width
+                if (height > 0) actualOutputHeight = height
+                if (ptsUs < 0) return
+                if (outputStatsFirstPtsUs == Long.MIN_VALUE || ptsUs < outputStatsFirstPtsUs) {
+                    outputStatsFirstPtsUs = ptsUs
+                    outputStatsLastPtsUs = ptsUs
+                    outputStatsFrameCount = 1L
+                    actualOutputFps = 0.0
+                    return
+                }
+                if (ptsUs <= outputStatsLastPtsUs) return
+                outputStatsLastPtsUs = ptsUs
+                outputStatsFrameCount += 1
+                val durationUs = outputStatsLastPtsUs - outputStatsFirstPtsUs
+                if (durationUs > 0 && outputStatsFrameCount > 1) {
+                    actualOutputFps = (outputStatsFrameCount - 1) * 1_000_000.0 / durationUs
+                }
+            }
+        }
 
         fun availableModes(): List<BuiltInEncodeMode> = profiles.map { it.mode }.distinct()
 
@@ -489,7 +534,12 @@ class UvcStreamingService : Service() {
                 .filter { it.mode == settings.encodeMode && it.size == Size(settings.width, settings.height) }
                 .map { BuiltInFpsOption(it.fpsRange) }
                 .distinctBy { "${it.range.lower}-${it.range.upper}" }
-                .sortedWith(compareByDescending<BuiltInFpsOption> { it.fps }.thenByDescending { it.range.lower })
+                .sortedWith(
+                    compareByDescending<BuiltInFpsOption> { it.fps }
+                        .thenBy { if (it.range.lower == it.range.upper) 0 else 1 }
+                        .thenByDescending { it.range.lower }
+                )
+                .distinctBy { it.fps }
                 .toList()
 
         fun selectedProfile(settingsOverride: BuiltInSettings = settings): BuiltInProfile? {
@@ -520,6 +570,9 @@ class UvcStreamingService : Service() {
     val sessionsByIndex = ConcurrentHashMap<Int, CameraSession>()
     val sessionsByFd = ConcurrentHashMap<Int, CameraSession>()
     val builtInSessions = ConcurrentHashMap<String, BuiltInCameraSession>()
+
+    @Volatile
+    var allowBuiltInCustomProfiles: Boolean = false
     private var server: MjpegServer? = null
     val totalSentBytes = AtomicLong(0)
     private val initializingDevices = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
@@ -584,6 +637,7 @@ class UvcStreamingService : Service() {
         attachServiceCallback()
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true)
+        allowBuiltInCustomProfiles = prefs.getBoolean("allow_builtin_custom_profiles", false)
         if (!filterBuiltInCameras) discoverBuiltInCameras()
         startHttpServer(prefs.getInt("http_port", 8080))
     }
@@ -707,6 +761,7 @@ class UvcStreamingService : Service() {
 
         val statusText = if (activeCount > 0) {
             String.format(
+                Locale.US,
                 "Streaming: %d | Avg FPS: %.1f | BW: %.2f Mbps",
                 activeCount,
                 currentAvgFps,
@@ -973,6 +1028,7 @@ class UvcStreamingService : Service() {
         if (notify) onSessionsChangedListener?.invoke()
     }
 
+    @Suppress("unused")
     fun onFrameReady(fd: Int, size: Int) {
         val session = sessionsByFd[fd] ?: return
         if (size <= 0 || size > session.buffer.capacity()) return
@@ -1036,12 +1092,13 @@ class UvcStreamingService : Service() {
         }
         onSessionsChangedListener?.invoke()
         updateStatsAndNotificationAsync()
-        val profile = session.selectedOrFallbackProfile()
+        val profiles = startProfilesFor(session)
+        val profile = profiles.firstOrNull()
         if (profile == null) {
             finishBuiltInFailure(session, onComplete)
             return
         }
-        openBuiltInCamera(session, profile, onComplete)
+        openBuiltInCamera(session, profile, onComplete, profiles.drop(1))
     }
 
     fun stopBuiltInCamera(key: String, onComplete: (() -> Unit)? = null) {
@@ -1081,7 +1138,7 @@ class UvcStreamingService : Service() {
                     if (nextProfile == null) {
                         finishBuiltInFailure(session, null)
                     } else {
-                        openBuiltInCamera(session, nextProfile, null)
+                        openBuiltInCamera(session, nextProfile, null, emptyList())
                     }
                 }.start()
             } else if (previousProfile != null) {
@@ -1089,6 +1146,21 @@ class UvcStreamingService : Service() {
             }
         }
         onSessionsChangedListener?.invoke()
+    }
+
+    fun resetBuiltInResolutionAndFps(key: String) {
+        val session = builtInSessions[key] ?: return
+        val defaults = defaultSettings(session.profiles)
+        updateBuiltInSettings(
+            key,
+            session.settings.copy(
+                width = defaults.width,
+                height = defaults.height,
+                fps = defaults.fps,
+                fpsRangeLower = defaults.fpsRangeLower,
+                fpsRangeUpper = defaults.fpsRangeUpper
+            )
+        )
     }
 
     fun persistBuiltInSettings(key: String) {
@@ -1109,10 +1181,59 @@ class UvcStreamingService : Service() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun startProfilesFor(session: BuiltInCameraSession): List<BuiltInProfile> {
+        val settings = session.settings
+        val size = Size(settings.width, settings.height)
+        val baseProfiles = session.profiles.filter {
+            it.mode == settings.encodeMode &&
+                    it.size.width == size.width &&
+                    it.size.height == size.height
+        }
+        val fpsRanges = if (allowBuiltInCustomProfiles) {
+            listOf(Range(settings.fps, settings.fps))
+        } else {
+            buildList {
+                baseProfiles.firstOrNull {
+                    it.fpsRange.lower == settings.fpsRangeLower &&
+                            it.fpsRange.upper == settings.fpsRangeUpper
+                }?.fpsRange?.let(::add)
+                baseProfiles.firstOrNull { it.fps == settings.fps }?.fpsRange?.let(::add)
+                add(Range(settings.fps, settings.fps))
+            }.distinctBy { "${it.lower}-${it.upper}" }
+        }
+
+        val encoderProfiles = fpsRanges.flatMap { fpsRange ->
+            listOf(true, false).flatMap { highSpeed ->
+                if (!allowBuiltInCustomProfiles && baseProfiles.none { it.constrainedHighSpeed == highSpeed && it.fpsRange == fpsRange }) {
+                    emptyList()
+                } else {
+                    builtInProfilesFor(
+                        encoders = supportedBuiltInEncoders(),
+                        size = size,
+                        fpsRange = fpsRange,
+                        constrainedHighSpeed = highSpeed
+                    ).filter { it.mode == settings.encodeMode }
+                }
+            }
+        }
+
+        val fallback = if (allowBuiltInCustomProfiles) {
+            emptyList()
+        } else {
+            session.selectedOrFallbackProfile()?.let(::listOf).orEmpty()
+        }
+        return (encoderProfiles + fallback)
+            .distinctBy {
+                "${it.mode.name}:${sizeKey(it.size)}:${it.fpsRange.lower}-${it.fpsRange.upper}:${it.constrainedHighSpeed}:${it.videoCodec?.name}"
+            }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun openBuiltInCamera(
         session: BuiltInCameraSession,
         profile: BuiltInProfile,
-        onComplete: (() -> Unit)?
+        onComplete: (() -> Unit)?,
+        fallbackProfiles: List<BuiltInProfile> = emptyList()
     ) {
         closeBuiltInSession(session)
         val thread = HandlerThread("builtin-${session.key}").apply { start() }
@@ -1123,16 +1244,17 @@ class UvcStreamingService : Service() {
 
         val activeVideoCodec = resolveBuiltInVideoCodec(profile) ?: run {
             log("Built-in ${session.displayName} has no encoder for ${profile.mode.label}.")
-            finishBuiltInFailure(session, onComplete)
+            retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
             return
         }
         val codec = try {
             MediaCodec.createEncoderByType(activeVideoCodec.mimeType)
         } catch (e: Exception) {
             log("Built-in ${session.displayName} encoder create failed: ${e.message}")
-            finishBuiltInFailure(session, onComplete)
+            retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
             return
         }
+        session.resetActualOutputStats(profile.size.width, profile.size.height)
         val format = MediaFormat.createVideoFormat(
             activeVideoCodec.mimeType,
             profile.size.width,
@@ -1143,13 +1265,11 @@ class UvcStreamingService : Service() {
             setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-            }
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 setInteger(MediaFormat.KEY_LATENCY, 1)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1176,6 +1296,11 @@ class UvcStreamingService : Service() {
                                 session.encodedVideoHub.prepareAccessUnit(activeVideoCodec, bytes, isKeyFrame)
                             val muxer = session.tsMuxer
                             if (accessUnit != null && muxer != null) {
+                                session.updateActualOutputStats(
+                                    ptsUs = info.presentationTimeUs,
+                                    width = session.actualOutputWidth.takeIf { it > 0 } ?: profile.size.width,
+                                    height = session.actualOutputHeight.takeIf { it > 0 } ?: profile.size.height
+                                )
                                 val muxed = muxer.mux(
                                     sample = accessUnit.bytes,
                                     ptsUs = info.presentationTimeUs,
@@ -1200,6 +1325,19 @@ class UvcStreamingService : Service() {
             }
 
             override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
+                val outputWidth = runCatching {
+                    if (format.containsKey(MediaFormat.KEY_WIDTH)) format.getInteger(MediaFormat.KEY_WIDTH) else 0
+                }.getOrDefault(0)
+                val outputHeight = runCatching {
+                    if (format.containsKey(MediaFormat.KEY_HEIGHT)) format.getInteger(MediaFormat.KEY_HEIGHT) else 0
+                }.getOrDefault(0)
+                if (outputWidth > 0 || outputHeight > 0) {
+                    session.updateActualOutputStats(
+                        ptsUs = -1L,
+                        width = outputWidth.takeIf { it > 0 } ?: session.actualOutputWidth,
+                        height = outputHeight.takeIf { it > 0 } ?: session.actualOutputHeight
+                    )
+                }
                 session.encodedVideoHub.publishOutputFormat(activeVideoCodec, format)
                 log("Built-in ${session.displayName} encoder format: $format")
             }
@@ -1207,7 +1345,7 @@ class UvcStreamingService : Service() {
         val outputs = try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val surface = codec.createInputSurface()
-            val previewTexture = SurfaceTexture(false).apply {
+            val previewTexture = SurfaceTexture(0).apply {
                 setDefaultBufferSize(profile.size.width, profile.size.height)
             }
             val previewSurface = Surface(previewTexture)
@@ -1229,7 +1367,7 @@ class UvcStreamingService : Service() {
             session.highSpeedPreviewTexture?.release()
             session.highSpeedPreviewTexture = null
             codec.release()
-            finishBuiltInFailure(session, onComplete)
+            retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
             return
         }
         session.actualEncoding =
@@ -1252,15 +1390,15 @@ class UvcStreamingService : Service() {
                                 updateStatsAndNotificationAsync()
                                 log("Built-in ${session.displayName} started with ${session.actualEncoding}.")
                             } else {
-                                finishBuiltInFailure(session, null)
+                                retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
                             }
                             onSessionsChangedListener?.invoke()
-                            onComplete?.invoke()
+                            if (session.isStreaming) onComplete?.invoke()
                         }
 
                         override fun onConfigureFailed(captureSession: CameraCaptureSession) {
                             captureSession.close()
-                            finishBuiltInFailure(session, onComplete)
+                            retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
                         }
                     }
                     try {
@@ -1271,7 +1409,7 @@ class UvcStreamingService : Service() {
                             val sessionConfig = SessionConfiguration(
                                 SessionConfiguration.SESSION_REGULAR,
                                 outputs.map { OutputConfiguration(it) },
-                                Executor { command -> handler.post(command) },
+                                { command -> handler.post(command) },
                                 callback
                             )
                             camera.createCaptureSession(sessionConfig)
@@ -1282,7 +1420,7 @@ class UvcStreamingService : Service() {
                     } catch (e: Exception) {
                         log("Built-in ${session.displayName} session create failed: ${e.message}")
                         camera.close()
-                        finishBuiltInFailure(session, onComplete)
+                        retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
                     }
                 }
 
@@ -1300,13 +1438,27 @@ class UvcStreamingService : Service() {
                 override fun onError(camera: CameraDevice, error: Int) {
                     session.cameraDevice = null
                     camera.close()
-                    finishBuiltInFailure(session, onComplete)
+                    retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
                 }
             }, handler)
         } catch (e: Exception) {
             log("Built-in ${session.displayName} open failed: ${e.message}")
-            finishBuiltInFailure(session, onComplete)
+            retryOrFinishBuiltInFailure(session, onComplete, fallbackProfiles)
         }
+    }
+
+    private fun retryOrFinishBuiltInFailure(
+        session: BuiltInCameraSession,
+        onComplete: (() -> Unit)?,
+        fallbackProfiles: List<BuiltInProfile>
+    ) {
+        val nextProfile = fallbackProfiles.firstOrNull()
+        if (nextProfile == null) {
+            finishBuiltInFailure(session, onComplete)
+            return
+        }
+        log("Built-in ${session.displayName} failed; retrying with ${if (nextProfile.constrainedHighSpeed) "high speed" else "hardware"} ${nextProfile.fpsLabel}fps.")
+        openBuiltInCamera(session, nextProfile, onComplete, fallbackProfiles.drop(1))
     }
 
     private fun finishBuiltInFailure(session: BuiltInCameraSession, onComplete: (() -> Unit)?) {
@@ -1419,6 +1571,7 @@ class UvcStreamingService : Service() {
         session.cameraThread = null
         session.cameraHandler = null
         session.encodedVideoHub.reset()
+        session.resetActualOutputStats()
     }
 
     private fun discoverBuiltInCameras() {
@@ -1590,10 +1743,6 @@ class UvcStreamingService : Service() {
         return listOfNotNull(autoProfile) + explicitProfiles
     }
 
-    private fun preferredFpsOption(options: List<BuiltInFpsOption>): BuiltInFpsOption? {
-        return options.firstOrNull { it.range.lower == it.range.upper } ?: options.firstOrNull()
-    }
-
     private fun maxFpsForTiming(minFrameNs: Long): Long {
         return if (minFrameNs > 0L) 1_000_000_000L / minFrameNs else Long.MAX_VALUE
     }
@@ -1702,7 +1851,11 @@ class UvcStreamingService : Service() {
             .distinctBy { sizeKey(it) }
             .sortedWith(compareBy<Size> { it.width.toLong() * it.height }.thenBy { it.width }.thenBy { it.height })
             .toList()
-        val size = sizes.firstOrNull { it.width == settings.width && it.height == settings.height } ?: sizes.first()
+        val size = if (allowBuiltInCustomProfiles) {
+            Size(settings.width.coerceAtLeast(1), settings.height.coerceAtLeast(1))
+        } else {
+            sizes.firstOrNull { it.width == settings.width && it.height == settings.height } ?: sizes.first()
+        }
         val fpsOptions = session.profiles
             .asSequence()
             .filter { it.mode == mode && it.size == size }
@@ -1710,12 +1863,16 @@ class UvcStreamingService : Service() {
             .distinctBy { "${it.range.lower}-${it.range.upper}" }
             .sortedWith(compareByDescending<BuiltInFpsOption> { it.fps }.thenByDescending { it.range.lower })
             .toList()
-        val fpsOption = fpsOptions.firstOrNull {
+        val requestedFps = settings.fps.coerceAtLeast(1)
+        val exactFpsOption = fpsOptions.firstOrNull {
             it.range.lower == settings.fpsRangeLower && it.range.upper == settings.fpsRangeUpper
-        } ?: fpsOptions.firstOrNull {
-            it.range.upper == settings.fps && it.range.lower == it.range.upper
-        } ?: preferredFpsOption(fpsOptions)
-        val fps = fpsOption?.fps ?: 30
+        }
+        val fpsOption = if (allowBuiltInCustomProfiles) {
+            exactFpsOption
+        } else {
+            exactFpsOption ?: fpsOptions.firstOrNull { it.range.upper == requestedFps }
+        }
+        val fps = fpsOption?.fps ?: requestedFps
         return settings.copy(
             encodeMode = mode,
             width = size.width,
@@ -1788,6 +1945,8 @@ class UvcStreamingService : Service() {
         }.coerceAtLeast(0)
         session.selectedFpsPos = fpsOptions.indexOfFirst {
             it.range.lower == session.settings.fpsRangeLower && it.range.upper == session.settings.fpsRangeUpper
+        }.takeIf { it >= 0 } ?: fpsOptions.indexOfFirst {
+            it.fps == session.settings.fps
         }.coerceAtLeast(0)
     }
 
@@ -2263,22 +2422,36 @@ class UvcStreamingService : Service() {
             val profile = session.actualProfile ?: session.selectedOrFallbackProfile()
             val streamPath =
                 profile?.let { "/builtin/${session.key}.${it.streamExtension}" } ?: "/builtin/${session.key}.ts"
-            "<div class='card'><h2>${builtInHttpName(session)} <span class='pill'>$status</span></h2><p>${session.settings.width}x${session.settings.height}@${
+            val displayWidth = session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width ?: session.settings.width
+            val displayHeight =
+                session.actualOutputHeight.takeIf { it > 0 } ?: session.actualProfile?.size?.height ?: session.settings.height
+            "<div class='card'><h2>${builtInHttpName(session)} <span class='pill'>$status</span></h2><p>${displayWidth}x$displayHeight@${
                 builtInFpsLabel(
                     session
                 )
-            }, ${session.actualEncoding}</p><a href='$streamPath'>Direct Stream</a></div>"
+            }, ${builtInEncodingLabel(session)}</p><a href='$streamPath'>Direct Stream</a></div>"
         }.ifBlank { "<div class='card'>No built-in cameras are exposed by Camera2.</div>" }
         return page("Built-in Cameras", items)
     }
 
+    private fun builtInEncodingLabel(session: BuiltInCameraSession): String {
+        val profile = session.actualProfile ?: return session.actualEncoding
+        val codec = profile.videoCodec?.label ?: return session.actualEncoding
+        val streamMode = if (profile.constrainedHighSpeed) "High Speed" else "Hardware"
+        return "$streamMode HTTP MPEG-TS($codec) @ ${builtInFpsLabel(session)}fps"
+    }
+
     private fun builtInFpsLabel(session: BuiltInCameraSession): String {
-        val profile = session.actualProfile ?: session.selectedOrFallbackProfile()
-        return profile?.fpsLabel ?: if (session.settings.fpsRangeLower == session.settings.fpsRangeUpper) {
-            session.settings.fpsRangeUpper.toString()
-        } else {
-            "${session.settings.fpsRangeLower}-${session.settings.fpsRangeUpper}"
+        val actualFps = session.actualOutputFps
+        if (session.isStreaming && actualFps > 0.05) {
+            val rounded = kotlin.math.round(actualFps).toInt()
+            return if (kotlin.math.abs(actualFps - rounded) < 0.05) {
+                rounded.toString()
+            } else {
+                String.format(Locale.US, "%.1f", actualFps)
+            }
         }
+        return session.actualProfile?.fpsLabel ?: session.settings.fps.toString()
     }
 
     private fun builtInHttpName(session: BuiltInCameraSession): String {

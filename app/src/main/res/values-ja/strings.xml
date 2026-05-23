@@ -111,6 +111,8 @@
     <string name="preview_not_available_for_high_speed">このカメラ設定はローカルプレビューに対応していません。</string>
     <string name="builtin_camera_single_stream_only">内蔵カメラは複数同時ストリームに対応していません。実行中の内蔵カメラを先に停止してください。</string>
     <string name="stop_stream_before_changing_settings">解像度や FPS を変更する前に配信を停止してください。</string>
+    <string name="builtin_custom_fps_warning">プリセット外のリフレッシュレートは起動失敗やカメラハードウェア損傷の原因になる可能性があります。リスクを理解したうえで開始してください。</string>
+    <string name="invalid_builtin_custom_profile">開始前に有効なカスタム解像度と FPS を入力してください。</string>
     <string name="invalid_port">1 から 65535 の有効なポートを入力してください。</string>
     <string name="preview_state_stream_stopped">配信停止中</string>
     <string name="preview_state_stream_stopped_body">ローカルプレビューで映像を受け取るには、まず配信を開始してください。</string>
@@ -152,6 +154,8 @@
     <string name="source_builtin">内蔵</string>
     <string name="filter_builtin_cameras">内蔵カメラをフィルター</string>
     <string name="filter_builtin_cameras_description">有効にすると、内蔵カメラを停止したままカメラ一覧から非表示にします。</string>
+    <string name="allow_builtin_custom_profiles">内蔵カメラのカスタム設定を許可</string>
+    <string name="allow_builtin_custom_profiles_description">内蔵カメラで解像度と FPS の手動入力を有効にします。既定では無効で、無効に戻すと既定の解像度と FPS に戻ります。</string>
     <string name="http_preview_url">HTTP プレビュー URL</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">エンコードモード</string>

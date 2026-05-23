@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.d7z.net.oss.uvc.R
@@ -78,7 +80,15 @@ fun CameraDetailScreen(
     val resolutionMenuExpanded = remember { mutableStateOf(false) }
     val fpsMenuExpanded = remember { mutableStateOf(false) }
     val statusTone = rememberStatusTone(detail.status)
-    val canChangeFps = !detail.isTransitioning && (!detail.isStreaming || detail.sourceType == CameraSourceType.BuiltIn)
+    val canChangeFps = !detail.isStreaming && !detail.isTransitioning
+    val isBuiltIn = detail.sourceType == CameraSourceType.BuiltIn
+    val useCustomBuiltInProfile = isBuiltIn && state.allowBuiltInCustomProfiles
+    val resolutionDraft = remember(detail.streamKey, detail.resolutionText) {
+        mutableStateOf(detail.resolutionText.orEmpty())
+    }
+    val fpsDraft = remember(detail.streamKey, detail.fpsText) {
+        mutableStateOf(detail.fpsText.orEmpty())
+    }
 
     Column(
         modifier = modifier
@@ -124,89 +134,119 @@ fun CameraDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     maxItemsInEachRow = 2
                 ) {
-                    ExposedDropdownMenuBox(
-                        expanded = resolutionMenuExpanded.value,
-                        onExpandedChange = {
-                            if (!detail.isStreaming && !detail.isTransitioning) {
-                                resolutionMenuExpanded.value = !resolutionMenuExpanded.value
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                    ) {
+                    if (useCustomBuiltInProfile) {
                         OutlinedTextField(
-                            value = detail.resolutionOptions.getOrNull(detail.selectedResolutionIndex).orEmpty(),
-                            onValueChange = {},
-                            modifier = Modifier
-                                .menuAnchor(
-                                    ExposedDropdownMenuAnchorType.PrimaryNotEditable,
-                                    enabled = !detail.isStreaming && !detail.isTransitioning
-                                )
-                                .fillMaxWidth(),
+                            value = resolutionDraft.value,
+                            onValueChange = { value -> resolutionDraft.value = value },
+                            modifier = Modifier.fillMaxWidth(),
                             label = { Text(stringResource(R.string.resolution_hint)) },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = resolutionMenuExpanded.value)
-                            },
-                            readOnly = true,
+                            supportingText = { Text("WIDTHxHEIGHT") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                             enabled = !detail.isStreaming && !detail.isTransitioning
                         )
-                        DropdownMenu(
+                    } else {
+                        ExposedDropdownMenuBox(
                             expanded = resolutionMenuExpanded.value,
-                            onDismissRequest = { resolutionMenuExpanded.value = false }
+                            onExpandedChange = {
+                                if (!detail.isStreaming && !detail.isTransitioning) {
+                                    resolutionMenuExpanded.value = !resolutionMenuExpanded.value
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            detail.resolutionOptions.forEachIndexed { index, label ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = {
-                                        callbacks.onResolutionSelected(index)
-                                        resolutionMenuExpanded.value = false
-                                    }
-                                )
+                            OutlinedTextField(
+                                value = detail.resolutionOptions.getOrNull(detail.selectedResolutionIndex).orEmpty(),
+                                onValueChange = {},
+                                modifier = Modifier
+                                    .menuAnchor(
+                                        ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                                        enabled = !detail.isStreaming && !detail.isTransitioning
+                                    )
+                                    .fillMaxWidth(),
+                                label = { Text(stringResource(R.string.resolution_hint)) },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = resolutionMenuExpanded.value)
+                                },
+                                readOnly = true,
+                                enabled = !detail.isStreaming && !detail.isTransitioning
+                            )
+                            DropdownMenu(
+                                expanded = resolutionMenuExpanded.value,
+                                onDismissRequest = { resolutionMenuExpanded.value = false }
+                            ) {
+                                detail.resolutionOptions.forEachIndexed { index, label ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            callbacks.onResolutionSelected(index)
+                                            resolutionMenuExpanded.value = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    ExposedDropdownMenuBox(
-                        expanded = fpsMenuExpanded.value,
-                        onExpandedChange = {
-                            if (canChangeFps) {
-                                fpsMenuExpanded.value = !fpsMenuExpanded.value
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                    ) {
+                    if (useCustomBuiltInProfile) {
                         OutlinedTextField(
-                            value = detail.fpsOptions.getOrNull(detail.selectedFpsIndex).orEmpty(),
-                            onValueChange = {},
-                            modifier = Modifier
-                                .menuAnchor(
-                                    ExposedDropdownMenuAnchorType.PrimaryNotEditable,
-                                    enabled = canChangeFps
-                                )
-                                .fillMaxWidth(),
+                            value = fpsDraft.value,
+                            onValueChange = { value -> fpsDraft.value = value },
+                            modifier = Modifier.fillMaxWidth(),
                             label = { Text(stringResource(R.string.fps_hint)) },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = fpsMenuExpanded.value)
-                            },
-                            readOnly = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             enabled = canChangeFps
                         )
-                        DropdownMenu(
+                    } else {
+                        ExposedDropdownMenuBox(
                             expanded = fpsMenuExpanded.value,
-                            onDismissRequest = { fpsMenuExpanded.value = false }
+                            onExpandedChange = {
+                                if (canChangeFps) {
+                                    fpsMenuExpanded.value = !fpsMenuExpanded.value
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            detail.fpsOptions.forEachIndexed { index, label ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = {
-                                        callbacks.onFpsSelected(index)
-                                        fpsMenuExpanded.value = false
-                                    }
-                                )
+                            OutlinedTextField(
+                                value = detail.fpsOptions.getOrNull(detail.selectedFpsIndex).orEmpty(),
+                                onValueChange = {},
+                                modifier = Modifier
+                                    .menuAnchor(
+                                        ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                                        enabled = canChangeFps
+                                    )
+                                    .fillMaxWidth(),
+                                label = { Text(stringResource(R.string.fps_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = fpsMenuExpanded.value)
+                                },
+                                readOnly = true,
+                                enabled = canChangeFps
+                            )
+                            DropdownMenu(
+                                expanded = fpsMenuExpanded.value,
+                                onDismissRequest = { fpsMenuExpanded.value = false }
+                            ) {
+                                detail.fpsOptions.forEachIndexed { index, label ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            callbacks.onFpsSelected(index)
+                                            fpsMenuExpanded.value = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
+                }
+
+                if (useCustomBuiltInProfile) {
+                    Text(
+                        text = stringResource(R.string.builtin_custom_fps_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 Row(
@@ -215,7 +255,12 @@ fun CameraDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalButton(
-                        onClick = callbacks.onToggleStreaming,
+                        onClick = {
+                            callbacks.onToggleStreaming(
+                                resolutionDraft.value.takeIf { useCustomBuiltInProfile },
+                                fpsDraft.value.takeIf { useCustomBuiltInProfile }
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !detail.isTransitioning
                     ) {

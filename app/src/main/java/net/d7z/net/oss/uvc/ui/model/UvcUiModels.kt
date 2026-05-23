@@ -81,8 +81,10 @@ data class CameraDetailUi(
     val isPreviewEnabled: Boolean,
     val resolutionOptions: List<String>,
     val selectedResolutionIndex: Int,
+    val resolutionText: String? = null,
     val fpsOptions: List<String>,
     val selectedFpsIndex: Int,
+    val fpsText: String? = null,
     val builtinControls: BuiltInControlsUi? = null,
     val technicalFacts: List<Pair<String, String>>
 )
@@ -107,6 +109,7 @@ data class MainUiState(
     val connectedCount: Int = 0,
     val streamingCount: Int = 0,
     val filterBuiltInCameras: Boolean = true,
+    val allowBuiltInCustomProfiles: Boolean = false,
     val bulkStreamAction: BulkStreamAction? = null,
     val logLines: List<String> = emptyList()
 ) {
@@ -135,10 +138,11 @@ data class MainUiCallbacks(
     val onSelectCamera: (String) -> Unit,
     val onApplyPort: (String) -> Unit,
     val onFilterBuiltInCamerasChanged: (Boolean) -> Unit,
+    val onAllowBuiltInCustomProfilesChanged: (Boolean) -> Unit,
     val onTogglePreview: (Boolean) -> Unit,
     val onResolutionSelected: (Int) -> Unit,
     val onFpsSelected: (Int) -> Unit,
-    val onToggleStreaming: () -> Unit,
+    val onToggleStreaming: (String?, String?) -> Unit,
     val onBuiltInEncodeModeSelected: (Int) -> Unit,
     val onBuiltInFocusDistanceChanged: (Float) -> Unit,
     val onBuiltInExposureCompChanged: (Float) -> Unit,

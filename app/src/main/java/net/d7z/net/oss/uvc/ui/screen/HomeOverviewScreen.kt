@@ -1,5 +1,6 @@
 package net.d7z.net.oss.uvc.ui.screen
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -119,38 +120,19 @@ fun HomeOverviewScreen(
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.filter_builtin_cameras),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = FontFamily.Serif
-                    )
-                    Text(
-                        stringResource(R.string.filter_builtin_cameras_description),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                Switch(
-                    checked = state.filterBuiltInCameras,
-                    onCheckedChange = callbacks.onFilterBuiltInCamerasChanged
-                )
-            }
-        }
+        SettingsSwitchCard(
+            titleRes = R.string.filter_builtin_cameras,
+            descriptionRes = R.string.filter_builtin_cameras_description,
+            checked = state.filterBuiltInCameras,
+            onCheckedChange = callbacks.onFilterBuiltInCamerasChanged
+        )
+
+        SettingsSwitchCard(
+            titleRes = R.string.allow_builtin_custom_profiles,
+            descriptionRes = R.string.allow_builtin_custom_profiles_description,
+            checked = state.allowBuiltInCustomProfiles,
+            onCheckedChange = callbacks.onAllowBuiltInCustomProfilesChanged
+        )
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -296,5 +278,46 @@ fun HomeOverviewScreen(
         }
 
         EventLogPanel(logLines = state.logLines, onClearLogs = callbacks.onClearLogs)
+    }
+}
+
+@Composable
+private fun SettingsSwitchCard(
+    @StringRes titleRes: Int,
+    @StringRes descriptionRes: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    stringResource(titleRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Serif
+                )
+                Text(
+                    stringResource(descriptionRes),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
     }
 }

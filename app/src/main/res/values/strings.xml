@@ -111,6 +111,8 @@
     <string name="preview_not_available_for_high_speed">This camera profile does not support local preview.</string>
     <string name="builtin_camera_single_stream_only">Built-in cameras do not support multiple streams. Stop the active built-in camera first.</string>
     <string name="stop_stream_before_changing_settings">Stop the stream before changing resolution or FPS.</string>
+    <string name="builtin_custom_fps_warning">Using a non-preset refresh rate may fail to start or damage camera hardware. Start only if you understand the risk.</string>
+    <string name="invalid_builtin_custom_profile">Enter a valid custom resolution and FPS before starting.</string>
     <string name="invalid_port">Enter a valid port between 1 and 65535.</string>
     <string name="preview_state_stream_stopped">Stream stopped</string>
     <string name="preview_state_stream_stopped_body">Start streaming to receive frames in the local preview.</string>
@@ -152,6 +154,8 @@
     <string name="source_builtin">Built-in</string>
     <string name="filter_builtin_cameras">Filter built-in cameras</string>
     <string name="filter_builtin_cameras_description">When enabled, built-in cameras stay off and are hidden from camera lists.</string>
+    <string name="allow_builtin_custom_profiles">Allow custom built-in profiles</string>
+    <string name="allow_builtin_custom_profiles_description">Use manual resolution and FPS input for built-in cameras. Disabled by default; turning it off restores default resolution and FPS.</string>
     <string name="http_preview_url">HTTP Preview URL</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">Encoding Mode</string>

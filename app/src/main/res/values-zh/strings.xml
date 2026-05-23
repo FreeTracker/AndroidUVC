@@ -111,6 +111,8 @@
     <string name="preview_not_available_for_high_speed">此摄像头配置不支持本地预览。</string>
     <string name="builtin_camera_single_stream_only">内置摄像头不支持多开，请先停止正在运行的内置摄像头。</string>
     <string name="stop_stream_before_changing_settings">请先停止推流，再修改分辨率或帧率。</string>
+    <string name="builtin_custom_fps_warning">使用非预设刷新率可能导致无法工作，甚至损坏摄像头硬件。确认风险后再启动。</string>
+    <string name="invalid_builtin_custom_profile">开始推流前请输入有效的自定义分辨率和帧率。</string>
     <string name="invalid_port">请输入 1 到 65535 之间的有效端口。</string>
     <string name="preview_state_stream_stopped">推流已停止</string>
     <string name="preview_state_stream_stopped_body">启动推流后，本地预览才会接收并显示画面帧。</string>
@@ -152,6 +154,8 @@
     <string name="source_builtin">内置</string>
     <string name="filter_builtin_cameras">过滤内置摄像头</string>
     <string name="filter_builtin_cameras_description">开启后内置摄像头保持关闭，并从摄像头列表中隐藏。</string>
+    <string name="allow_builtin_custom_profiles">允许内置相机自定义参数</string>
+    <string name="allow_builtin_custom_profiles_description">为内置相机启用手动分辨率和帧率输入。默认关闭，关闭时会还原默认分辨率和帧率。</string>
     <string name="http_preview_url">HTTP 预览地址</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">编码模式</string>

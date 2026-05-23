@@ -62,21 +62,17 @@ fun MainScreen(
     val onHome = state.currentDestination == Destination.Home
     val cameraDetail = state.cameraDetail
 
-    val heroTitle = when {
-        cameraDetail == null -> ""
-        !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped)
-        !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported)
-        !cameraDetail.isPreviewEnabled -> stringResource(R.string.preview_state_disabled)
-        state.previewBitmap == null -> stringResource(R.string.preview_state_waiting)
-        else -> cameraDetail.title
-    }
-    val heroSubtitle = when {
-        cameraDetail == null -> ""
-        !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped_body)
-        !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported_body)
-        !cameraDetail.isPreviewEnabled -> stringResource(R.string.preview_state_disabled_body)
-        state.previewBitmap == null -> stringResource(R.string.preview_state_waiting_body)
-        else -> cameraDetail.subtitle
+    val (heroTitle, heroSubtitle) = when {
+        cameraDetail == null -> "" to ""
+        !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped) to
+                stringResource(R.string.preview_state_stream_stopped_body)
+        !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported) to
+                stringResource(R.string.preview_not_supported_body)
+        !cameraDetail.isPreviewEnabled -> stringResource(R.string.preview_state_disabled) to
+                stringResource(R.string.preview_state_disabled_body)
+        state.previewBitmap == null -> stringResource(R.string.preview_state_waiting) to
+                stringResource(R.string.preview_state_waiting_body)
+        else -> cameraDetail.title to cameraDetail.subtitle
     }
     val previewStatus = when {
         cameraDetail == null -> CameraUiStatus.Discovered

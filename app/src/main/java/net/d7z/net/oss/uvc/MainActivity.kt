@@ -39,11 +39,13 @@ import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.collections.map
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -70,6 +72,7 @@ class MainActivity : AppCompatActivity() {
             isBound = true
             setupServiceListeners()
             uvcService?.setFilterBuiltInCameras(uiState.filterBuiltInCameras)
+            uvcService?.allowBuiltInCustomProfiles = uiState.allowBuiltInCustomProfiles
             mainHandler.postDelayed({ refreshDeviceList() }, 300)
         }
 
@@ -99,10 +102,11 @@ class MainActivity : AppCompatActivity() {
         onSelectCamera = { selectCamera(it) },
         onApplyPort = { value -> applyHttpPort(value) },
         onFilterBuiltInCamerasChanged = { enabled -> setFilterBuiltInCameras(enabled) },
+        onAllowBuiltInCustomProfilesChanged = { enabled -> setAllowBuiltInCustomProfiles(enabled) },
         onTogglePreview = { enabled -> setPreviewEnabled(enabled) },
         onResolutionSelected = { updateResolutionSelection(it) },
         onFpsSelected = { updateFpsSelection(it) },
-        onToggleStreaming = { toggleStreaming() },
+        onToggleStreaming = { resolutionText, fpsText -> toggleStreaming(resolutionText, fpsText) },
         onBuiltInEncodeModeSelected = { updateBuiltInEncodeMode(it) },
         onBuiltInFocusDistanceChanged = { value ->
             updateBuiltInSettings { settings, session ->
@@ -145,7 +149,8 @@ class MainActivity : AppCompatActivity() {
                 "http_port",
                 8080
             ).toString(),
-            filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true)
+            filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true),
+            allowBuiltInCustomProfiles = prefs.getBoolean("allow_builtin_custom_profiles", false)
         )
         setContent {
             CameraComposeTheme {
@@ -248,6 +253,7 @@ class MainActivity : AppCompatActivity() {
                 connectedCount = uvcDevices.size,
                 streamingCount = 0,
                 filterBuiltInCameras = uiState.filterBuiltInCameras,
+                allowBuiltInCustomProfiles = uiState.allowBuiltInCustomProfiles,
                 bulkStreamAction = bulkStreamAction,
                 logLines = logLines.toList()
             )
@@ -297,6 +303,7 @@ class MainActivity : AppCompatActivity() {
             connectedCount = connectedCount,
             streamingCount = streamingCount,
             filterBuiltInCameras = uiState.filterBuiltInCameras,
+            allowBuiltInCustomProfiles = uiState.allowBuiltInCustomProfiles,
             bulkStreamAction = bulkStreamAction,
             logLines = logLines.toList()
         )
@@ -331,13 +338,18 @@ class MainActivity : AppCompatActivity() {
     private fun buildBuiltInNavItems(sessions: List<UvcStreamingService.BuiltInCameraSession>): List<CameraNavItem> {
         return sessions.map { session ->
             val status = if (session.isStreaming) CameraUiStatus.Streaming else CameraUiStatus.Ready
+            val fpsLabel = builtInActualFpsLabel(
+                session,
+                session.actualProfile?.fpsLabel ?: session.settings.fps.toString()
+            )
             CameraNavItem(
                 streamKey = builtInStreamKey(session.key),
                 title = builtInCameraDisplayName(session),
                 subtitle = "${getString(R.string.source_builtin)} • ${getString(status.labelRes)} • ${
                     builtInActualEncodingLabel(
                         session.actualProfile,
-                        session.actualEncoding
+                        session.actualEncoding,
+                        fpsLabel
                     )
                 }",
                 cameraIndex = session.index,
@@ -364,7 +376,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun builtInActualEncodingLabel(
         profile: UvcStreamingService.BuiltInProfile?,
-        fallback: String
+        fallback: String,
+        fpsLabel: String? = null
     ): String {
         val codec = profile?.videoCodec?.label ?: return when (fallback) {
             "Idle" -> getString(R.string.idle)
@@ -376,7 +389,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.builtin_stream_mode_hardware)
         }
-        return getString(R.string.builtin_actual_encoding_value, streamMode, codec, profile.fpsLabel)
+        return getString(R.string.builtin_actual_encoding_value, streamMode, codec, fpsLabel ?: profile.fpsLabel)
+    }
+
+    private fun builtInActualFpsLabel(session: UvcStreamingService.BuiltInCameraSession, fallback: String): String {
+        val actualFps = session.actualOutputFps
+        if (!session.isStreaming || actualFps <= 0.05) return fallback
+        val rounded = actualFps.roundToInt()
+        return if (abs(actualFps - rounded) < 0.05) rounded.toString() else String.format(Locale.US, "%.1f", actualFps)
     }
 
     private fun streamStatusText(service: UvcStreamingService): String {
@@ -463,8 +483,10 @@ class MainActivity : AppCompatActivity() {
             isPreviewEnabled = session.isPreviewEnabled,
             resolutionOptions = resolutions,
             selectedResolutionIndex = selectedResolutionIndex,
+            resolutionText = null,
             fpsOptions = fpsOptions,
             selectedFpsIndex = selectedFpsIndex,
+            fpsText = null,
             technicalFacts = listOf(
                 getString(R.string.http_preview_url) to "http://$host:$port/uvc/camera/${session.index}",
                 getString(R.string.http_stream_url) to streamUrl,
@@ -485,13 +507,20 @@ class MainActivity : AppCompatActivity() {
         val host = getLocalIpAddress() ?: "0.0.0.0"
         val port = uiState.currentPortText.toIntOrNull() ?: 8080
         val settings = session.settings
-        val selectedProfile = session.actualProfile ?: session.selectedOrFallbackProfile()
-        val streamPath = selectedProfile?.let { "http://$host:$port/builtin/${session.key}.${it.streamExtension}" }
+        val displayProfile = session.actualProfile ?: session.selectedOrFallbackProfile()
+        val streamPath = displayProfile?.let { "http://$host:$port/builtin/${session.key}.${it.streamExtension}" }
             ?: "http://$host:$port/builtin/${session.key}.ts"
+        val displayWidth = session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width ?: settings.width
+        val displayHeight =
+            session.actualOutputHeight.takeIf { it > 0 } ?: session.actualProfile?.size?.height ?: settings.height
+        val displayFps = builtInActualFpsLabel(
+            session,
+            session.actualProfile?.fpsLabel ?: settings.fps.toString()
+        )
         val focusLabel = if (settings.focusDistance <= 0f) {
             getString(R.string.auto_value)
         } else {
-            String.format("%.2f", settings.focusDistance)
+            String.format(Locale.US, "%.2f", settings.focusDistance)
         }
         val exposureLabel = if (settings.exposureCompensation == 0) {
             getString(R.string.auto_value)
@@ -500,11 +529,30 @@ class MainActivity : AppCompatActivity() {
         }
         val modes = session.availableModes()
         val fpsOptions = session.supportedFpsOptions()
+        val supportedSizes = session.supportedSizes()
+        val resolutionOptions = supportedSizes.map { size ->
+            val fpsLabels = session.profiles
+                .asSequence()
+                .filter {
+                    it.mode == settings.encodeMode &&
+                            it.size.width == size.width &&
+                            it.size.height == size.height
+                }
+                .map { it.fps }
+                .distinct()
+                .sortedDescending()
+                .joinToString("/")
+            if (fpsLabels.isBlank()) {
+                "${size.width}x${size.height}"
+            } else {
+                "${size.width}x${size.height} (${fpsLabels} FPS)"
+            }
+        }
         val zoomMax = session.capabilities.maxZoom.coerceAtLeast(1f)
         val controls = BuiltInControlsUi(
             encodeModeOptions = modes.map(::builtInEncodeModeLabel),
             selectedEncodeModeIndex = modes.indexOf(settings.encodeMode).coerceAtLeast(0),
-            actualEncoding = builtInActualEncodingLabel(session.actualProfile, session.actualEncoding),
+            actualEncoding = builtInActualEncodingLabel(session.actualProfile, session.actualEncoding, displayFps),
             autofocusSupported = session.capabilities.autofocusSupported,
             focusDistance = settings.focusDistance,
             focusDistanceMax = session.capabilities.maxFocusDistance,
@@ -523,8 +571,8 @@ class MainActivity : AppCompatActivity() {
             zoomRatio = settings.zoomRatio.coerceIn(1f, zoomMax),
             zoomMin = 1f,
             zoomMax = zoomMax,
-            zoomLabel = String.format("%.1f", settings.zoomRatio.coerceIn(1f, zoomMax)),
-            zoomRangeText = "1.0..${String.format("%.1f", zoomMax)}",
+            zoomLabel = String.format(Locale.US, "%.1f", settings.zoomRatio.coerceIn(1f, zoomMax)),
+            zoomRangeText = "1.0..${String.format(Locale.US, "%.1f", zoomMax)}",
             torchSupported = session.capabilities.torchSupported,
             torchEnabled = settings.torchEnabled
         )
@@ -540,19 +588,24 @@ class MainActivity : AppCompatActivity() {
             isStopping = session.state == UvcStreamingService.SessionState.STOPPING,
             previewSupported = false,
             isPreviewEnabled = false,
-            resolutionOptions = session.supportedSizes().map { "${it.width}x${it.height}" },
+            resolutionOptions = resolutionOptions,
             selectedResolutionIndex = session.selectedResPos,
+            resolutionText = if (uiState.allowBuiltInCustomProfiles) "${displayWidth}x$displayHeight" else null,
             fpsOptions = fpsOptions.map { it.label },
             selectedFpsIndex = session.selectedFpsPos,
+            fpsText = if (uiState.allowBuiltInCustomProfiles) displayFps else null,
             builtinControls = controls,
             technicalFacts = listOf(
                 getString(R.string.http_stream_url) to streamPath,
                 getString(R.string.camera2_id) to session.cameraId,
+                getString(R.string.resolution_hint) to "${displayWidth}x$displayHeight",
+                getString(R.string.fps_hint) to displayFps,
                 getString(R.string.encoding_mode) to builtInActualEncodingLabel(
                     session.actualProfile,
-                    session.actualEncoding
+                    session.actualEncoding,
+                    displayFps
                 ),
-                getString(R.string.http_stream_format) to (selectedProfile?.streamExtension?.uppercase() ?: "--")
+                getString(R.string.http_stream_format) to (displayProfile?.streamExtension?.uppercase() ?: "--")
             )
         )
     }
@@ -648,6 +701,27 @@ class MainActivity : AppCompatActivity() {
         updateUiSnapshot()
     }
 
+    private fun setAllowBuiltInCustomProfiles(enabled: Boolean) {
+        if (uiState.allowBuiltInCustomProfiles == enabled) return
+        val service = uvcService
+        if (!enabled && service?.builtInSessions?.values?.any { it.isStreaming } == true) {
+            showToast(getString(R.string.stop_stream_before_changing_settings))
+            return
+        }
+        getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("allow_builtin_custom_profiles", enabled)
+            .apply()
+        service?.allowBuiltInCustomProfiles = enabled
+        if (!enabled) {
+            service?.builtInSessions?.values?.forEach { session ->
+                if (!session.isStreaming) service.resetBuiltInResolutionAndFps(session.key)
+            }
+        }
+        uiState = uiState.copy(allowBuiltInCustomProfiles = enabled, previewBitmap = null)
+        updateUiSnapshot()
+    }
+
     private fun setPreviewEnabled(enabled: Boolean) {
         val service = uvcService ?: return
         val streamKey = selectedStreamKey ?: return
@@ -695,6 +769,10 @@ class MainActivity : AppCompatActivity() {
         val streamKey = selectedStreamKey ?: return
         if (streamKey.startsWith(BUILTIN_PREFIX)) {
             val session = service.builtInSessions[streamKey.removePrefix(BUILTIN_PREFIX)] ?: return
+            if (session.isStreaming) {
+                showToast(getString(R.string.stop_stream_before_changing_settings))
+                return
+            }
             val fpsOption = session.supportedFpsOptions().getOrNull(index) ?: return
             service.updateBuiltInSettings(
                 session.key,
@@ -715,7 +793,7 @@ class MainActivity : AppCompatActivity() {
         updateUiSnapshot()
     }
 
-    private fun toggleStreaming() {
+    private fun toggleStreaming(customResolutionText: String? = null, customFpsText: String? = null) {
         val service = uvcService ?: return
         val streamKey = selectedStreamKey ?: return
         if (streamKey.startsWith(BUILTIN_PREFIX)) {
@@ -733,8 +811,11 @@ class MainActivity : AppCompatActivity() {
                     showToast(getString(R.string.builtin_camera_single_stream_only))
                     return
                 }
-                service.persistBuiltInSettings(key)
-                service.startBuiltInCamera(key) { runOnUiThread { updateUiSnapshot() } }
+                if (!prepareBuiltInStartSettings(session, customResolutionText, customFpsText)) return
+                service.startBuiltInCamera(key) {
+                    if (session.isStreaming) service.persistBuiltInSettings(key)
+                    runOnUiThread { updateUiSnapshot() }
+                }
             }
             return
         }
@@ -769,6 +850,34 @@ class MainActivity : AppCompatActivity() {
         ) {
             runOnUiThread { updateUiSnapshot() }
         }
+    }
+
+    private fun prepareBuiltInStartSettings(
+        session: UvcStreamingService.BuiltInCameraSession,
+        customResolutionText: String?,
+        customFpsText: String?
+    ): Boolean {
+        if (!uiState.allowBuiltInCustomProfiles) return true
+        val resolutionMatch =
+            Regex("""^\s*(\d{2,5})\s*[xX×]\s*(\d{2,5})\s*$""").matchEntire(customResolutionText.orEmpty())
+        val fps = customFpsText.orEmpty().filter(Char::isDigit).take(3).toIntOrNull()
+        if (resolutionMatch == null || fps == null || fps <= 0) {
+            showToast(getString(R.string.invalid_builtin_custom_profile))
+            return false
+        }
+        val width = resolutionMatch.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: return false
+        val height = resolutionMatch.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: return false
+        uvcService?.updateBuiltInSettings(
+            session.key,
+            session.settings.copy(
+                width = width,
+                height = height,
+                fps = fps,
+                fpsRangeLower = fps,
+                fpsRangeUpper = fps
+            )
+        )
+        return true
     }
 
     private fun startAllStreaming() {
