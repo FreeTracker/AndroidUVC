@@ -1,51 +1,96 @@
-# UVC Camera (AndroidUVC)
+# Android Camera
 
-Modern, High-performance UVC Camera Hub for Android.
+Android Camera is an Android app for streaming USB UVC cameras and, when enabled, built-in Camera2 cameras over HTTP.
 
-Connect any UVC-compliant USB camera to your Android device and stream it via MJPEG to multiple browsers or network clients.
+The app focuses on practical camera control: select a camera, choose a supported resolution and frame rate, start streaming, and open the exposed HTTP endpoint from another device on the same network.
 
-## ✨ Key Features
+## Features
 
-- **Modern Material Design 3 UI**: Fully responsive dashboard supporting both Phones and Tablets (adaptive 2-column layout).
-- **High-performance Streaming**: Optimized C++ backend using `libusb` and `libuvc` for low-latency MJPEG capture.
-- **Advanced Networking**:
-  - **Custom HTTP Port**: User-configurable server port through the app settings.
-  - **Multi-client Support**: Parallel streaming for multiple concurrent clients using Sequence ID tracking (no starvation).
-  - **Deadlock-free Sync**: Native recursive mutex implementation for zero image tearing and stable performance.
-- **Multi-language**: Official support for **English (EN)**, **简体中文 (ZH)**, **日本語 (JA)**, and **한국어 (KO)**.
-- **Rich Dashboard**: Real-time FPS, Bandwidth monitoring, and easy-access server URL sharing.
-- **Modern Build System**: Dependencies (`libusb` and `libuvc`) managed via **Git Subtree** for stability and maintainability.
+- USB UVC camera streaming through the native `libusb` + `libuvc` stack.
+- Built-in Camera2 camera streaming through hardware video encoders.
+- UVC streams are exposed as MJPEG.
+- Built-in camera streams are exposed as MPEG-TS using HEVC, AV1, or H.264, with HEVC preferred when supported.
+- Per-camera controls for supported resolution, FPS, codec, focus, exposure, white balance, zoom, and torch.
+- Built-in camera settings are persisted per camera only when starting or stopping that camera stream.
+- Built-in cameras can be filtered from the app by default, which avoids initializing them unless the filter is disabled.
+- Custom HTTP port configuration from the home screen.
+- Material 3 Compose UI with localized strings for English, Simplified Chinese, Japanese, and Korean.
+- In-app open source notices for bundled native components and Gradle dependencies.
 
-## 🚀 Getting Started
+## Requirements
 
-### Prerequisites
+- Android 6.0 or newer, API 23+.
+- Android device with USB OTG support for UVC cameras.
+- UVC-compliant USB camera for USB streaming.
+- Camera permission for built-in camera streaming.
+- Network access between the Android device and the client opening the stream.
 
-- Android 8.0 (API 26) or higher.
-- A USB OTG-compatible Android device.
-- A UVC-compliant USB Camera.
+## Build
 
-### Building
+```bash
+git clone https://github.com/FreeTracker/AndroidUVC.git
+cd AndroidUVC
+./gradlew :app:assembleDebug
+```
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/FreeTracker/AndroidUVC.git
-   cd AndroidUVC
-   ```
-2. Open with Android Studio (Koala or newer recommended).
-3. Connect your device and run `assembleDebug`.
+The app uses CMake for the native UVC stack. Android Studio with the Android SDK, NDK, and CMake installed is recommended.
 
-## 🛠️ Architecture
+Release signing is optional and configured through environment variables:
 
-- **Native Tier**: `libusb` + `libuvc` (linked as Git Subtrees) provide the raw YUYV/MJPEG frame capture.
-- **Service Tier**: `UvcStreamingService` (Foreground Service) manages device lifecycle, statistics calculation, and MJPEG server dispatching.
-- **Server Tier**: Integrated `NanoHTTPD` provides the HTTP landing page and MJPEG stream endpoints.
-- **UI Tier**: Activity/Fragment-based dashboard featuring ViewBinding and Material 3 adaptive layouts.
+```bash
+KEYSTORE_FILE=/path/to/keystore.jks
+KEY_STORE_PASSWORD=...
+ALIAS=...
+KEY_PASSWORD=...
+```
 
-## 🌐 HTTP Endpoints
+## Usage
 
-- `http://<device-ip>:<port>/`: Modern dashboard listing all active cameras and project info.
-- `http://<device-ip>:<port>/camera/{id}`: Direct MJPEG stream for a specific camera (e.g., `/camera/0`).
+1. Install and open the app.
+2. Grant runtime permissions and USB permission when prompted.
+3. Connect a UVC camera, or disable the built-in camera filter if you want to expose internal cameras.
+4. Select a camera from the drawer.
+5. Choose resolution, FPS, and available controls.
+6. Start the stream.
+7. Open the network endpoint shown on the home screen from a browser or compatible client on the same network.
 
-## 📜 License
+Built-in cameras are intentionally limited to one active built-in stream at a time. If one built-in camera is already streaming, stop it before starting another built-in camera.
 
-This project is licensed under GPL-3.0-or-later. Bundled third-party components, including `libusb` and `libuvc`, remain under their respective original licenses. See `LICENSE` and the in-app open source notices for details.
+## HTTP Endpoints
+
+Assuming the device is reachable at `http://<device-ip>:<port>`:
+
+- `/` shows the HTTP landing page.
+- `/uvc` lists USB UVC cameras.
+- `/uvc/camera/{id}` shows a simple preview page for a UVC camera.
+- `/uvc/camera/{id}.mjpg` serves a UVC MJPEG stream.
+- `/builtin` lists exposed built-in cameras.
+- `/builtin/{cameraKey}.ts` serves a built-in camera MPEG-TS stream.
+
+Example:
+
+```text
+http://192.168.1.20:8080/uvc/camera/0.mjpg
+http://192.168.1.20:8080/builtin/camera0.ts
+```
+
+## Architecture
+
+- Native layer: `libusb` and `libuvc` capture USB camera frames.
+- Service layer: `UvcStreamingService` owns camera lifecycle, stream state, HTTP server, statistics, and built-in Camera2 sessions.
+- Encoding layer: built-in cameras use Android hardware codecs and MPEG-TS muxing.
+- HTTP layer: `NanoHTTPD` serves the landing pages and stream endpoints.
+- UI layer: Jetpack Compose screens for permissions, home status, camera details, controls, and notices.
+
+## Notes
+
+- UVC streaming depends on the frame formats reported by the connected USB camera.
+- Built-in camera resolution and FPS options come from Camera2 stream configuration and high-speed video capabilities.
+- Some Android devices expose unusual FPS ranges, so the app uses the actual supported values instead of inventing common frame rates.
+- Local preview is only available where the current camera source and profile support it.
+
+## License
+
+This project is licensed under GPL-3.0-or-later.
+
+Bundled third-party components, including `libusb` and `libuvc`, remain under their respective original licenses. See `LICENSE` and the in-app open source notices for details.
