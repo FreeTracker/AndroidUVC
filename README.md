@@ -14,6 +14,7 @@ The app focuses on practical camera control: select a camera, choose a supported
 - Built-in camera settings are persisted per camera only when starting or stopping that camera stream.
 - Built-in cameras can be filtered from the app by default, which avoids initializing them unless the filter is disabled.
 - Custom HTTP port configuration from the home screen.
+- Meta Quest compatible for DIY eye-tracking camera experiments, currently tested only on Quest 3.
 - Material 3 Compose UI with localized strings for English, Simplified Chinese, Japanese, and Korean.
 - In-app open source notices for bundled native components and Gradle dependencies.
 
@@ -88,6 +89,8 @@ http://192.168.1.20:8080/builtin/camera0.ts
 - Built-in camera resolution and FPS options come from Camera2 stream configuration and high-speed video capabilities.
 - Some Android devices expose unusual FPS ranges, so the app uses the actual supported values instead of inventing common frame rates.
 - Local preview is only available where the current camera source and profile support it.
+- Meta Quest support is intended for DIY eye-tracking setups using compatible UVC camera hardware; it is not an official Meta feature or certification. Quest compatibility has currently been tested only on Quest 3.
+- If you run into usage issues or security bugs on Pico or Quest devices, please open an issue with the device model, Android/system version, camera hardware, and reproduction steps.
 
 ## License
 
