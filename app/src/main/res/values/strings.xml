@@ -4,10 +4,11 @@
     <string name="bandwidth_title">Bandwidth</string>
     <string name="avg_fps_title">Avg FPS</string>
     <string name="server_ip_title">Server IP</string>
-    <string name="streams_prefix">STREAMS: </string>
+    <string name="streams_prefix">STREAMS:</string>
     <string name="system_messages_title">System Messages</string>
     <string name="preview_off_text">Preview Off</string>
     <string name="web_url_label">Web URL: http://%1$s:%2$d</string>
+    <string name="rtsp_url_label">RTSP URL: rtsp://%1$s:%2$d</string>
     <string name="select_camera">Select Camera</string>
     <string name="refresh">Refresh</string>
     <string name="usb_status_not_connected">USB: Not Connected</string>
@@ -23,7 +24,7 @@
     <string name="preview_label_id_only">CAM %d</string>
     <string name="preview_disabled_hint">Preview Disabled\n(Saving CPU)</string>
     <string name="logs_header">Logs:\n</string>
-    <string name="no_uvc_device">No UVC Device</string>
+    <string name="no_uvc_device">No USB Camera</string>
     <string name="bandwidth_label">%1$.1f Mbps</string>
     <string name="avg_fps_label">%1$.1f</string>
     <string name="none">NONE</string>
@@ -33,9 +34,11 @@
     <string name="no_device_selected">No device selected.</string>
     <string name="camera_initializing_wait">Camera is still initializing, please wait...</string>
     <string name="error_selection_incomplete">Error: Resolution or FPS not selected.</string>
-    
+
     <string name="perm_title">Permissions Required</string>
-    <string name="perm_description">To provide a high-quality UVC streaming experience, this app requires access to your camera, microphone, and USB hardware.</string>
+    <string name="perm_description">To provide a high-quality USB camera streaming experience, this app requires access to your
+        camera, microphone, and USB hardware.
+    </string>
     <string name="grant_permissions">Grant Permissions</string>
     <string name="connected_cameras">Connected Cameras</string>
     <string name="active_streams">Active Streams</string>
@@ -43,20 +46,24 @@
     <string name="bandwidth_metric">Bandwidth</string>
     <string name="open_cameras">Open cameras</string>
     <string name="home_status_overview">Status overview</string>
-    <string name="control_deck">Control Deck</string>
-    <string name="drawer_description">Inspect network status, jump between cameras, and review stream configuration from one drawer.</string>
     <string name="connected_short">Connected</string>
     <string name="live_short">LIVE</string>
     <string name="home">Home</string>
+    <string name="settings">Settings</string>
     <string name="connected_cameras_section">Connected cameras</string>
-    <string name="no_uvc_cameras_detected">No cameras are shown. Connect a UVC device or disable the built-in camera filter.</string>
+    <string name="no_uvc_cameras_detected">No cameras are shown. Connect a USB camera or disable the built-in camera
+        filter.
+    </string>
     <string name="network_endpoint">Network endpoint</string>
-    <string name="network_endpoint_description">Share this address with browsers or clients on the same network.</string>
+    <string name="network_endpoint_description">Share this address with browsers or clients on the same network.
+    </string>
     <string name="http_port">HTTP Port</string>
+    <string name="rtsp_port">RTSP Port</string>
     <string name="apply">Apply</string>
+    <string name="settings_saved">Settings saved</string>
     <string name="edit">Edit</string>
     <string name="connection_deck">Connection deck</string>
-    <string name="start_all_streams">Start UVC</string>
+    <string name="start_all_streams">Start USB Camera</string>
     <string name="stop_all_streams">Stop All</string>
     <string name="no_camera_sessions_active">No camera sessions active yet.</string>
     <string name="ready_short">READY</string>
@@ -67,7 +74,9 @@
     <string name="choose">Choose</string>
     <string name="start_stream">Start Stream</string>
     <string name="stop_stream">Stop Stream</string>
-    <string name="preview_control_hint">Preview control is pinned directly on the player above, so stream tuning stays focused here.</string>
+    <string name="preview_control_hint">Preview control is pinned directly on the player above, so stream tuning stays
+        focused here.
+    </string>
     <string name="technical_profile">Technical profile</string>
     <string name="preview_content_description">Preview</string>
     <string name="live_stream">Live stream</string>
@@ -87,53 +96,77 @@
     <string name="front_camera">Front Camera</string>
     <string name="discovered_short">DISCOVERED</string>
     <string name="http_stream_url">HTTP Stream URL</string>
+    <string name="rtsp_stream_url">RTSP Stream URL</string>
     <string name="usb_path">USB Path</string>
     <string name="vendor_product">Vendor/Product</string>
     <string name="fd_label">FD</string>
     <string name="preview_buffer">Preview Buffer</string>
-    <string name="start_gate_description">Grant runtime access, ignore battery optimization, and authorize USB before entering the camera dashboard.</string>
+    <string name="start_gate_description">Grant runtime access, ignore battery optimization, and authorize USB before
+        entering the camera dashboard.
+    </string>
     <string name="runtime_permissions_title">Runtime permissions</string>
     <string name="battery_optimization_title">Battery optimization</string>
     <string name="usb_permissions_title">USB access</string>
     <string name="permissions_ready">Ready</string>
-    <string name="runtime_permissions_needed">Camera, microphone, notifications, and platform-specific permissions still need approval.</string>
-    <string name="battery_optimization_needed">Ignore battery optimization so Android does not stop long-running camera streaming in the background.</string>
-    <string name="usb_permissions_needed">At least one connected UVC device still needs USB authorization.</string>
+    <string name="runtime_permissions_needed">Camera, microphone, notifications, and platform-specific permissions still
+        need approval.
+    </string>
+    <string name="battery_optimization_needed">Ignore battery optimization so Android does not stop long-running camera
+        streaming in the background.
+    </string>
+    <string name="usb_permissions_needed">At least one connected USB camera still needs USB authorization.</string>
     <string name="usb_permission_requesting">Waiting for the system USB permission dialog to complete.</string>
     <string name="open_dashboard">Open Dashboard</string>
+    <string name="ignore_battery_optimization">Ignore Battery Optimization</string>
     <string name="grant_usb_access">Grant USB Access</string>
     <string name="ready_status">Ready</string>
     <string name="usb_permission_dialog_title">USB permission required</string>
-    <string name="usb_permission_dialog_message">The system will next ask for permission to access the connected USB camera. Approve it to continue into the dashboard.</string>
+    <string name="usb_permission_dialog_message">The system will next ask for permission to access the connected USB
+        camera. Approve it to continue into the dashboard.
+    </string>
     <string name="continue_action">Continue</string>
     <string name="cancel">Cancel</string>
     <string name="preview_requires_streaming">Start the stream before enabling preview.</string>
     <string name="preview_not_available_for_high_speed">This camera profile does not support local preview.</string>
-    <string name="builtin_camera_single_stream_only">Built-in cameras do not support multiple streams. Stop the active built-in camera first.</string>
+    <string name="builtin_camera_single_stream_only">Built-in cameras do not support multiple streams. Stop the active
+        built-in camera first.
+    </string>
     <string name="stop_stream_before_changing_settings">Stop the stream before changing resolution or FPS.</string>
-    <string name="builtin_custom_fps_warning">Using a non-preset refresh rate may fail to start or damage camera hardware. Start only if you understand the risk.</string>
+    <string name="builtin_custom_fps_warning">Using a non-preset refresh rate may fail to start or damage camera
+        hardware. Start only if you understand the risk.
+    </string>
     <string name="invalid_builtin_custom_profile">Enter a valid custom resolution and FPS before starting.</string>
     <string name="invalid_port">Enter a valid port between 1 and 65535.</string>
+    <string name="ports_must_be_unique">HTTP and RTSP ports must be different.</string>
     <string name="preview_state_stream_stopped">Stream stopped</string>
     <string name="preview_state_stream_stopped_body">Start streaming to receive frames in the local preview.</string>
     <string name="preview_state_disabled">Preview disabled</string>
-    <string name="preview_state_disabled_body">Use the preview button to show local frames while the stream is live.</string>
+    <string name="preview_state_disabled_body">Use the preview button to show local frames while the stream is live.
+    </string>
     <string name="preview_not_supported">Preview unavailable</string>
-    <string name="preview_not_supported_body">This camera exposes stream output only. Local preview is not available for this source.</string>
+    <string name="preview_not_supported_body">This camera exposes stream output only. Local preview is not available for
+        this source.
+    </string>
     <string name="preview_state_waiting">Waiting for frames</string>
-    <string name="preview_state_waiting_body">The stream is live. Frames will appear here as soon as the camera delivers data.</string>
+    <string name="preview_state_waiting_body">The stream is live. Frames will appear here as soon as the camera delivers
+        data.
+    </string>
     <string name="about">About</string>
     <string name="about_title">About Android Camera</string>
     <string name="about_project_heading">Project Information</string>
     <string name="about_project_name">Android Camera</string>
-    <string name="about_project_summary">Android camera streaming app with native USB capture and a Compose control surface.</string>
+    <string name="about_project_summary">Android camera streaming app with native USB capture and a Compose control
+        surface.
+    </string>
     <string name="about_project_repository">Project Repository</string>
     <string name="about_project_repository_url">https://github.com/FreeTracker/AndroidUVC</string>
     <string name="about_project_license">Project License</string>
     <string name="about_project_license_value">GPL-3.0-or-later</string>
     <string name="about_project_copyright">Copyright</string>
     <string name="about_project_copyright_value">Copyright (c) Android Camera contributors</string>
-    <string name="about_project_notice">This app bundles additional third-party components with their own licenses and notices.</string>
+    <string name="about_project_notice">This app bundles additional third-party components with their own licenses and
+        notices.
+    </string>
     <string name="about_version">Version</string>
     <string name="about_open_source_notices">Open Source Notices</string>
     <string name="about_native_dependencies">Bundled Native Dependencies</string>
@@ -146,16 +179,28 @@
     <string name="about_notice_libuvc_title">libuvc License</string>
     <string name="about_notice_type_project">project</string>
     <string name="about_notice_type_library">library</string>
+    <string name="about_bundled_subtree">bundled subtree</string>
+    <string name="about_libusb_description">Native USB access layer linked into the application runtime.</string>
+    <string name="about_libuvc_description">Native USB camera capture layer used by the streaming pipeline.</string>
+    <string name="about_view_license">View License</string>
+    <string name="about_unknown_license">Unknown</string>
+    <string name="about_unspecified_version">unspecified</string>
     <string name="about_loading">Loading notices</string>
     <string name="about_loading_body">Decompressing bundled license files and preparing the dependency list.</string>
-    <string name="about_open_source_notices_body">Bundled native components and scanned Gradle dependencies are listed together here.</string>
+    <string name="about_open_source_notices_body">Bundled native components and scanned Gradle dependencies are listed
+        together here.
+    </string>
     <string name="about_source_unavailable">Source unavailable</string>
-    <string name="source_uvc">UVC</string>
+    <string name="source_uvc">USB Camera</string>
     <string name="source_builtin">Built-in</string>
     <string name="filter_builtin_cameras">Filter built-in cameras</string>
-    <string name="filter_builtin_cameras_description">When enabled, built-in cameras stay off and are hidden from camera lists.</string>
+    <string name="filter_builtin_cameras_description">When enabled, built-in cameras stay off and are hidden from camera
+        lists.
+    </string>
     <string name="allow_builtin_custom_profiles">Allow custom built-in profiles</string>
-    <string name="allow_builtin_custom_profiles_description">Use manual resolution and FPS input for built-in cameras. Disabled by default; turning it off restores default resolution and FPS.</string>
+    <string name="allow_builtin_custom_profiles_description">Use manual resolution and FPS input for built-in cameras.
+        Disabled by default; turning it off restores default resolution and FPS.
+    </string>
     <string name="http_preview_url">HTTP Preview URL</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">Encoding Mode</string>
@@ -180,9 +225,6 @@
     <string name="zoom_ratio_format">Zoom Ratio (%1$s)</string>
     <string name="zoom_range_format">Range: %1$s</string>
     <string name="torch">Torch</string>
-    <string name="battery_optimization">Battery Optimization</string>
     <string name="ignored">Ignored</string>
     <string name="not_ignored">Not ignored</string>
-    <string name="ignore_battery_optimization">Ignore Battery Optimization</string>
-    <string name="ignore_battery_optimization_hint">Recommended for long streaming sessions. Android may stop camera capture if battery optimization remains enabled.</string>
 </resources>

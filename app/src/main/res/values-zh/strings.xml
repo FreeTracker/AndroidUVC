@@ -4,10 +4,11 @@
     <string name="bandwidth_title">带宽</string>
     <string name="avg_fps_title">平均帧率</string>
     <string name="server_ip_title">服务器 IP</string>
-    <string name="streams_prefix">推流状态: </string>
+    <string name="streams_prefix">推流状态:</string>
     <string name="system_messages_title">系统消息</string>
     <string name="preview_off_text">预览已关闭</string>
     <string name="web_url_label">网页地址: http://%1$s:%2$d</string>
+    <string name="rtsp_url_label">RTSP 地址: rtsp://%1$s:%2$d</string>
     <string name="select_camera">选择摄像头</string>
     <string name="refresh">刷新</string>
     <string name="usb_status_not_connected">USB: 未连接</string>
@@ -23,7 +24,7 @@
     <string name="preview_label_id_only">摄像头 %d</string>
     <string name="preview_disabled_hint">预览已禁用\n(节省 CPU)</string>
     <string name="logs_header">日志:\n</string>
-    <string name="no_uvc_device">无 UVC 设备</string>
+    <string name="no_uvc_device">无 USB 摄像头</string>
     <string name="bandwidth_label">%1$.1f Mbps</string>
     <string name="avg_fps_label">%1$.1f</string>
     <string name="none">无</string>
@@ -33,9 +34,9 @@
     <string name="no_device_selected">未选择设备。</string>
     <string name="camera_initializing_wait">摄像头正在初始化，请稍候...</string>
     <string name="error_selection_incomplete">错误: 未选择分辨率或帧率。</string>
-    
+
     <string name="perm_title">需要权限</string>
-    <string name="perm_description">为了提供高质量的 UVC 推流体验，此应用需要访问您的摄像头、麦克风和 USB 硬件。</string>
+    <string name="perm_description">为了提供高质量的 USB 摄像头推流体验，此应用需要访问您的摄像头、麦克风和 USB 硬件。</string>
     <string name="grant_permissions">授予权限</string>
     <string name="connected_cameras">已连接摄像头</string>
     <string name="active_streams">活动推流</string>
@@ -43,20 +44,21 @@
     <string name="bandwidth_metric">带宽</string>
     <string name="open_cameras">打开摄像头列表</string>
     <string name="home_status_overview">状态概览</string>
-    <string name="control_deck">控制面板</string>
-    <string name="drawer_description">查看网络状态、切换摄像头，并在一个抽屉里检查推流配置。</string>
     <string name="connected_short">已连接</string>
     <string name="live_short">直播中</string>
     <string name="home">首页</string>
+    <string name="settings">设置</string>
     <string name="connected_cameras_section">已连接摄像头</string>
-    <string name="no_uvc_cameras_detected">当前没有显示摄像头。请连接 UVC 设备，或关闭内置摄像头过滤。</string>
+    <string name="no_uvc_cameras_detected">当前没有显示摄像头。请连接 USB 摄像头，或关闭内置摄像头过滤。</string>
     <string name="network_endpoint">网络端点</string>
     <string name="network_endpoint_description">将此地址分享给同一网络中的浏览器或客户端。</string>
     <string name="http_port">HTTP 端口</string>
+    <string name="rtsp_port">RTSP 端口</string>
     <string name="apply">应用</string>
+    <string name="settings_saved">设置已保存</string>
     <string name="edit">修改</string>
     <string name="connection_deck">连接状态</string>
-    <string name="start_all_streams">启动 UVC</string>
+    <string name="start_all_streams">启动 USB 摄像头</string>
     <string name="stop_all_streams">一键停止</string>
     <string name="no_camera_sessions_active">当前还没有可用的摄像头会话。</string>
     <string name="ready_short">就绪</string>
@@ -87,33 +89,39 @@
     <string name="front_camera">前置摄像头</string>
     <string name="discovered_short">已发现</string>
     <string name="http_stream_url">HTTP 推流地址</string>
+    <string name="rtsp_stream_url">RTSP 推流地址</string>
     <string name="usb_path">USB 路径</string>
     <string name="vendor_product">厂商/产品</string>
     <string name="fd_label">FD</string>
     <string name="preview_buffer">预览缓冲区</string>
-    <string name="start_gate_description">在进入摄像头面板之前，请先授予运行时权限、忽略电池优化并完成 USB 访问授权。</string>
+    <string name="start_gate_description">在进入摄像头面板之前，请先授予运行时权限、忽略电池优化并完成 USB 访问授权。
+    </string>
     <string name="runtime_permissions_title">运行时权限</string>
     <string name="battery_optimization_title">电池优化</string>
     <string name="usb_permissions_title">USB 访问</string>
     <string name="permissions_ready">已就绪</string>
     <string name="runtime_permissions_needed">摄像头、麦克风、通知以及平台特定权限仍需授权。</string>
     <string name="battery_optimization_needed">请忽略电池优化，避免 Android 在后台长时间推流时停止摄像头采集。</string>
-    <string name="usb_permissions_needed">至少还有一个已连接的 UVC 设备未完成 USB 授权。</string>
+    <string name="usb_permissions_needed">至少还有一个已连接的 USB 摄像头未完成 USB 授权。</string>
     <string name="usb_permission_requesting">正在等待系统 USB 授权弹窗完成。</string>
     <string name="open_dashboard">进入控制台</string>
+    <string name="ignore_battery_optimization">忽略电池优化</string>
     <string name="grant_usb_access">授予 USB 访问权限</string>
     <string name="ready_status">已就绪</string>
     <string name="usb_permission_dialog_title">需要 USB 权限</string>
-    <string name="usb_permission_dialog_message">接下来系统会请求访问已连接 USB 摄像头的权限。请允许后再进入控制台。</string>
+    <string name="usb_permission_dialog_message">接下来系统会请求访问已连接 USB 摄像头的权限。请允许后再进入控制台。
+    </string>
     <string name="continue_action">继续</string>
     <string name="cancel">取消</string>
     <string name="preview_requires_streaming">请先开始推流，再开启预览。</string>
     <string name="preview_not_available_for_high_speed">此摄像头配置不支持本地预览。</string>
     <string name="builtin_camera_single_stream_only">内置摄像头不支持多开，请先停止正在运行的内置摄像头。</string>
     <string name="stop_stream_before_changing_settings">请先停止推流，再修改分辨率或帧率。</string>
-    <string name="builtin_custom_fps_warning">使用非预设刷新率可能导致无法工作，甚至损坏摄像头硬件。确认风险后再启动。</string>
+    <string name="builtin_custom_fps_warning">使用非预设刷新率可能导致无法工作，甚至损坏摄像头硬件。确认风险后再启动。
+    </string>
     <string name="invalid_builtin_custom_profile">开始推流前请输入有效的自定义分辨率和帧率。</string>
     <string name="invalid_port">请输入 1 到 65535 之间的有效端口。</string>
+    <string name="ports_must_be_unique">HTTP 和 RTSP 端口不能相同。</string>
     <string name="preview_state_stream_stopped">推流已停止</string>
     <string name="preview_state_stream_stopped_body">启动推流后，本地预览才会接收并显示画面帧。</string>
     <string name="preview_state_disabled">预览已关闭</string>
@@ -146,16 +154,24 @@
     <string name="about_notice_libuvc_title">libuvc 许可证</string>
     <string name="about_notice_type_project">项目</string>
     <string name="about_notice_type_library">库</string>
+    <string name="about_bundled_subtree">内置源码子树</string>
+    <string name="about_libusb_description">链接到应用运行时的原生 USB 访问层。</string>
+    <string name="about_libuvc_description">推流管线使用的原生 USB 摄像头采集层。</string>
+    <string name="about_view_license">查看许可证</string>
+    <string name="about_unknown_license">未知</string>
+    <string name="about_unspecified_version">未指定</string>
     <string name="about_loading">正在加载声明</string>
     <string name="about_loading_body">正在解压内置许可证文件并准备依赖列表。</string>
     <string name="about_open_source_notices_body">这里集中列出内置原生组件和扫描到的 Gradle 依赖。</string>
     <string name="about_source_unavailable">来源不可用</string>
-    <string name="source_uvc">UVC</string>
+    <string name="source_uvc">USB 摄像头</string>
     <string name="source_builtin">内置</string>
     <string name="filter_builtin_cameras">过滤内置摄像头</string>
     <string name="filter_builtin_cameras_description">开启后内置摄像头保持关闭，并从摄像头列表中隐藏。</string>
     <string name="allow_builtin_custom_profiles">允许内置相机自定义参数</string>
-    <string name="allow_builtin_custom_profiles_description">为内置相机启用手动分辨率和帧率输入。默认关闭，关闭时会还原默认分辨率和帧率。</string>
+    <string name="allow_builtin_custom_profiles_description">
+        为内置相机启用手动分辨率和帧率输入。默认关闭，关闭时会还原默认分辨率和帧率。
+    </string>
     <string name="http_preview_url">HTTP 预览地址</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">编码模式</string>
@@ -180,9 +196,6 @@
     <string name="zoom_ratio_format">缩放倍率（%1$s）</string>
     <string name="zoom_range_format">范围：%1$s</string>
     <string name="torch">补光灯</string>
-    <string name="battery_optimization">电池优化</string>
     <string name="ignored">已忽略</string>
     <string name="not_ignored">未忽略</string>
-    <string name="ignore_battery_optimization">忽略电池优化</string>
-    <string name="ignore_battery_optimization_hint">建议长时间推流时开启。若仍受电池优化限制，Android 可能会停止摄像头采集。</string>
 </resources>

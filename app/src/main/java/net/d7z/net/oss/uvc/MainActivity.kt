@@ -65,14 +65,15 @@ class MainActivity : AppCompatActivity() {
     private val permissionCooldowns = mutableMapOf<String, Long>()
     private val logLines = mutableListOf<String>()
     private var bulkStreamAction: BulkStreamAction? = null
+    private var cachedLocalIpAddress: String? = null
+    private var cachedLocalIpAddressAtMillis = 0L
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             uvcService = (service as UvcStreamingService.LocalBinder).getService()
             isBound = true
             setupServiceListeners()
-            uvcService?.setFilterBuiltInCameras(uiState.filterBuiltInCameras)
-            uvcService?.allowBuiltInCustomProfiles = uiState.allowBuiltInCustomProfiles
+            syncPersistedSettings()
             mainHandler.postDelayed({ refreshDeviceList() }, 300)
         }
 
@@ -94,15 +95,13 @@ class MainActivity : AppCompatActivity() {
 
     private val callbacks = MainUiCallbacks(
         onOpenDrawer = {},
+        onOpenSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
         onOpenAbout = { startActivity(Intent(this, AboutActivity::class.java)) },
         onRefresh = { refreshDeviceList() },
         onStartAllStreaming = { startAllStreaming() },
         onStopAllStreaming = { stopAllStreaming() },
         onSelectHome = { selectHome() },
         onSelectCamera = { selectCamera(it) },
-        onApplyPort = { value -> applyHttpPort(value) },
-        onFilterBuiltInCamerasChanged = { enabled -> setFilterBuiltInCameras(enabled) },
-        onAllowBuiltInCustomProfilesChanged = { enabled -> setAllowBuiltInCustomProfiles(enabled) },
         onTogglePreview = { enabled -> setPreviewEnabled(enabled) },
         onResolutionSelected = { updateResolutionSelection(it) },
         onFpsSelected = { updateFpsSelection(it) },
@@ -143,15 +142,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val prefs = getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
-        uiState = uiState.copy(
-            currentPortText = prefs.getInt(
-                "http_port",
-                8080
-            ).toString(),
-            filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true),
-            allowBuiltInCustomProfiles = prefs.getBoolean("allow_builtin_custom_profiles", false)
-        )
+        syncPersistedSettings()
         setContent {
             CameraComposeTheme {
                 MainScreen(state = uiState, callbacks = callbacks)
@@ -168,6 +159,35 @@ class MainActivity : AppCompatActivity() {
         registerReceivers()
         mainHandler.post(uiUpdater)
         handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncPersistedSettings()
+    }
+
+    private fun syncPersistedSettings() {
+        val prefs = getSharedPreferences("uvc_prefs", MODE_PRIVATE)
+        val httpPort = prefs.getInt("http_port", 8080)
+        val rtspPort = prefs.getInt("rtsp_port", UvcStreamingService.RTSP_PORT)
+        val filterBuiltIn = prefs.getBoolean("filter_builtin_cameras", true)
+        val allowCustom = prefs.getBoolean("allow_builtin_custom_profiles", false)
+        val hiddenSelectedBuiltIn = filterBuiltIn && selectedStreamKey?.startsWith(BUILTIN_PREFIX) == true
+        if (hiddenSelectedBuiltIn) {
+            resetSelectionToHome()
+        }
+        uiState = uiState.copy(
+            currentPortText = httpPort.toString(),
+            currentRtspPortText = rtspPort.toString(),
+            filterBuiltInCameras = filterBuiltIn,
+            allowBuiltInCustomProfiles = allowCustom,
+            previewBitmap = if (hiddenSelectedBuiltIn) null else uiState.previewBitmap
+        )
+        uvcService?.updateHttpPort(httpPort)
+        uvcService?.updateRtspPort(rtspPort)
+        uvcService?.setFilterBuiltInCameras(filterBuiltIn)
+        uvcService?.allowBuiltInCustomProfiles = allowCustom
+        updateUiSnapshot()
     }
 
     private fun setupServiceListeners() {
@@ -240,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         val service = uvcService
         val uvcDevices = getUvcDevices()
         val currentPort = uiState.currentPortText
+        val currentRtspPort = uiState.currentRtspPortText
         val currentDestination = uiState.currentDestination
 
         if (service == null) {
@@ -250,6 +271,7 @@ class MainActivity : AppCompatActivity() {
                 isCameraDetailLoading = false,
                 previewBitmap = null,
                 httpUrlText = "http://0.0.0.0:${currentPort.toIntOrNull() ?: 8080}",
+                rtspUrlText = "rtsp://0.0.0.0:${currentRtspPort.toIntOrNull() ?: UvcStreamingService.RTSP_PORT}",
                 connectedCount = uvcDevices.size,
                 streamingCount = 0,
                 filterBuiltInCameras = uiState.filterBuiltInCameras,
@@ -260,6 +282,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val localIpAddress = getCachedLocalIpAddress() ?: "0.0.0.0"
         val builtInSessions = if (uiState.filterBuiltInCameras) {
             emptyList()
         } else {
@@ -296,8 +319,13 @@ class MainActivity : AppCompatActivity() {
             avgFpsText = getString(R.string.avg_fps_label, service.currentAvgFps),
             httpUrlText = getString(
                 R.string.web_url_label,
-                getLocalIpAddress() ?: "0.0.0.0",
+                localIpAddress,
                 currentPort.toIntOrNull() ?: 8080
+            ),
+            rtspUrlText = getString(
+                R.string.rtsp_url_label,
+                localIpAddress,
+                currentRtspPort.toIntOrNull() ?: UvcStreamingService.RTSP_PORT
             ),
             streamStatusText = streamStatusText(service),
             connectedCount = connectedCount,
@@ -314,7 +342,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUvcNavItems(service: UvcStreamingService, devices: List<UsbDevice>): List<CameraNavItem> {
-        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val manager = getSystemService(USB_SERVICE) as UsbManager
         return devices.map { device ->
             val session = service.sessionsByFd.values.find { it.device.deviceName == device.deviceName }
             val status = when {
@@ -392,6 +420,16 @@ class MainActivity : AppCompatActivity() {
         return getString(R.string.builtin_actual_encoding_value, streamMode, codec, fpsLabel ?: profile.fpsLabel)
     }
 
+    private fun builtInDisplayedEncodingLabel(
+        session: UvcStreamingService.BuiltInCameraSession,
+        displayProfile: UvcStreamingService.BuiltInProfile?,
+        fpsLabel: String
+    ): String {
+        if (session.actualEncoding == "Failed") return getString(R.string.failed)
+        val profile = if (session.isStreaming) session.actualProfile else displayProfile
+        return builtInActualEncodingLabel(profile, session.actualEncoding, fpsLabel)
+    }
+
     private fun builtInActualFpsLabel(session: UvcStreamingService.BuiltInCameraSession, fallback: String): String {
         val actualFps = session.actualOutputFps
         if (!session.isStreaming || actualFps <= 0.05) return fallback
@@ -403,7 +441,7 @@ class MainActivity : AppCompatActivity() {
         val parts = mutableListOf<String>()
         service.sessionsByIndex.keys().toList().sorted().forEach { idx ->
             val session = service.sessionsByIndex[idx] ?: return@forEach
-            parts += "UVC#$idx[${if (session.isStreaming) getString(R.string.streaming_status) else getString(R.string.ready_short)}]"
+            parts += "${getString(R.string.source_uvc)}#$idx[${if (session.isStreaming) getString(R.string.streaming_status) else getString(R.string.ready_short)}]"
         }
         if (!uiState.filterBuiltInCameras) {
             service.builtInSessions.values.sortedBy { it.index }.forEach { session ->
@@ -466,9 +504,37 @@ class MainActivity : AppCompatActivity() {
             if (resolutions.isNotEmpty()) resolutionMap[resolutions[selectedResolutionIndex]].orEmpty() else emptyList()
         val selectedFpsIndex = session.selectedFpsPos.coerceIn(0, (fpsOptions.size - 1).coerceAtLeast(0))
         if (session.selectedFpsPos != selectedFpsIndex) session.selectedFpsPos = selectedFpsIndex
+        val selectedFormat = if (session.isStreaming) {
+            session.streamFormat
+        } else {
+            resolutions.getOrNull(selectedResolutionIndex)?.let(::parseUvcFormat) ?: "MJPG"
+        }
+        val previewSupported = selectedFormat == "MJPG"
+        if (!previewSupported && session.isPreviewEnabled) session.isPreviewEnabled = false
         val host = getLocalIpAddress() ?: "0.0.0.0"
         val port = uiState.currentPortText.toIntOrNull() ?: 8080
+        val rtspPort = uiState.currentRtspPortText.toIntOrNull() ?: UvcStreamingService.RTSP_PORT
         val streamUrl = "http://$host:$port/uvc/camera/${session.index}.mjpg"
+        val rtspUrl = "rtsp://$host:$rtspPort/uvc/camera/${session.index}"
+        val facts = mutableListOf<Pair<String, String>>()
+        if (previewSupported) {
+            facts += getString(R.string.http_preview_url) to "http://$host:$port/uvc/camera/${session.index}"
+            facts += getString(R.string.http_stream_url) to streamUrl
+        } else {
+            facts += getString(R.string.rtsp_stream_url) to rtspUrl
+            facts += getString(R.string.actual_encoding_format) to if (session.isStreaming) {
+                session.actualEncoding
+            } else {
+                "${getString(R.string.source_uvc)} $selectedFormat RTSP"
+            }
+        }
+        facts += listOf(
+            getString(R.string.usb_path) to session.device.deviceName,
+            getString(R.string.vendor_product) to "0x${session.device.vendorId.toString(16)} / 0x${
+                session.device.productId.toString(16)
+            }",
+            getString(R.string.fd_label) to session.fd.toString()
+        )
         return CameraDetailUi(
             streamKey = streamKey,
             title = getString(R.string.camera_title_format, session.index),
@@ -479,7 +545,7 @@ class MainActivity : AppCompatActivity() {
             isStreaming = session.isStreaming,
             isTransitioning = session.state == UvcStreamingService.SessionState.STARTING || session.state == UvcStreamingService.SessionState.STOPPING,
             isStopping = session.state == UvcStreamingService.SessionState.STOPPING,
-            previewSupported = true,
+            previewSupported = previewSupported,
             isPreviewEnabled = session.isPreviewEnabled,
             resolutionOptions = resolutions,
             selectedResolutionIndex = selectedResolutionIndex,
@@ -487,17 +553,7 @@ class MainActivity : AppCompatActivity() {
             fpsOptions = fpsOptions,
             selectedFpsIndex = selectedFpsIndex,
             fpsText = null,
-            technicalFacts = listOf(
-                getString(R.string.http_preview_url) to "http://$host:$port/uvc/camera/${session.index}",
-                getString(R.string.http_stream_url) to streamUrl,
-                getString(R.string.usb_path) to session.device.deviceName,
-                getString(R.string.vendor_product) to "0x${session.device.vendorId.toString(16)} / 0x${
-                    session.device.productId.toString(
-                        16
-                    )
-                }",
-                getString(R.string.fd_label) to session.fd.toString()
-            )
+            technicalFacts = facts
         )
     }
 
@@ -510,13 +566,17 @@ class MainActivity : AppCompatActivity() {
         val displayProfile = session.actualProfile ?: session.selectedOrFallbackProfile()
         val streamPath = displayProfile?.let { "http://$host:$port/builtin/${session.key}.${it.streamExtension}" }
             ?: "http://$host:$port/builtin/${session.key}.ts"
-        val displayWidth = session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width ?: settings.width
+        val rtspPort = uiState.currentRtspPortText.toIntOrNull() ?: UvcStreamingService.RTSP_PORT
+        val rtspPath = "rtsp://$host:$rtspPort/builtin/${session.key}"
+        val displayWidth =
+            session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width ?: settings.width
         val displayHeight =
             session.actualOutputHeight.takeIf { it > 0 } ?: session.actualProfile?.size?.height ?: settings.height
         val displayFps = builtInActualFpsLabel(
             session,
-            session.actualProfile?.fpsLabel ?: settings.fps.toString()
+            displayProfile?.fpsLabel ?: settings.fps.toString()
         )
+        val displayEncoding = builtInDisplayedEncodingLabel(session, displayProfile, displayFps)
         val focusLabel = if (settings.focusDistance <= 0f) {
             getString(R.string.auto_value)
         } else {
@@ -552,7 +612,7 @@ class MainActivity : AppCompatActivity() {
         val controls = BuiltInControlsUi(
             encodeModeOptions = modes.map(::builtInEncodeModeLabel),
             selectedEncodeModeIndex = modes.indexOf(settings.encodeMode).coerceAtLeast(0),
-            actualEncoding = builtInActualEncodingLabel(session.actualProfile, session.actualEncoding, displayFps),
+            actualEncoding = displayEncoding,
             autofocusSupported = session.capabilities.autofocusSupported,
             focusDistance = settings.focusDistance,
             focusDistanceMax = session.capabilities.maxFocusDistance,
@@ -597,14 +657,11 @@ class MainActivity : AppCompatActivity() {
             builtinControls = controls,
             technicalFacts = listOf(
                 getString(R.string.http_stream_url) to streamPath,
+                getString(R.string.rtsp_stream_url) to rtspPath,
                 getString(R.string.camera2_id) to session.cameraId,
                 getString(R.string.resolution_hint) to "${displayWidth}x$displayHeight",
                 getString(R.string.fps_hint) to displayFps,
-                getString(R.string.encoding_mode) to builtInActualEncodingLabel(
-                    session.actualProfile,
-                    session.actualEncoding,
-                    displayFps
-                ),
+                getString(R.string.encoding_mode) to displayEncoding,
                 getString(R.string.http_stream_format) to (displayProfile?.streamExtension?.uppercase() ?: "--")
             )
         )
@@ -622,11 +679,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun processConnectedUvcDevices(devices: List<UsbDevice>) {
         val service = uvcService ?: return
-        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val manager = getSystemService(USB_SERVICE) as UsbManager
         devices.forEach { device ->
             if (manager.hasPermission(device)) {
                 if (service.sessionsByFd.values.none { it.device.deviceName == device.deviceName }) {
-                    logToUI("Opening UVC device: ${device.deviceName}")
+                    logToUI("Opening USB camera: ${device.deviceName}")
                     manager.openDevice(device)?.let { service.initCamera(device, it) }
                         ?: logToUI("FAIL: Failed to open connection for ${device.deviceName}")
                 }
@@ -637,88 +694,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectCamera(streamKey: String) {
+        if (selectedStreamKey == streamKey && uiState.currentDestination == Destination.Camera(streamKey)) return
         if (streamKey.startsWith(BUILTIN_PREFIX)) {
             openBuiltIn(streamKey)
+            return
+        }
+        val existingSession = uvcService?.sessionsByFd?.values?.find {
+            uvcStreamKey(it.device.deviceName) == streamKey
+        }
+        if (existingSession != null) {
+            showCameraDestination(streamKey, loadDetail = true)
             return
         }
         getUvcDevices().find { uvcStreamKey(it.deviceName) == streamKey }?.let { openUvcDevice(it) }
     }
 
     private fun openBuiltIn(streamKey: String) {
-        selectedStreamKey = streamKey
-        uiState = uiState.copy(
-            currentDestination = Destination.Camera(streamKey),
-            cameraDetail = null,
-            isCameraDetailLoading = true,
-            previewBitmap = null
-        )
-        requestCameraDetailRefresh(streamKey, showLoading = false)
-        updateUiSnapshot()
+        showCameraDestination(streamKey, loadDetail = true)
     }
 
     private fun openUvcDevice(device: UsbDevice) {
         val streamKey = uvcStreamKey(device.deviceName)
-        selectedStreamKey = streamKey
-        uiState = uiState.copy(
-            currentDestination = Destination.Camera(streamKey),
-            cameraDetail = null,
-            isCameraDetailLoading = true,
-            previewBitmap = null
-        )
         val service = uvcService
         val session = service?.sessionsByFd?.values?.find { it.device.deviceName == device.deviceName }
         if (session != null) {
-            requestCameraDetailRefresh(streamKey, showLoading = false)
-            updateUiSnapshot()
+            showCameraDestination(streamKey, loadDetail = true)
             return
         }
-        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        showCameraDestination(streamKey, loadDetail = false)
+        val manager = getSystemService(USB_SERVICE) as UsbManager
         if (manager.hasPermission(device)) {
             manager.openDevice(device)?.let { service?.initCamera(device, it) }
         } else {
             requestPermission(device)
         }
-        updateUiSnapshot()
+    }
+
+    private fun showCameraDestination(streamKey: String, loadDetail: Boolean) {
+        selectedStreamKey = streamKey
+        uiState = uiState.copy(
+            currentDestination = Destination.Camera(streamKey),
+            cameraDetail = null,
+            isCameraDetailLoading = true,
+            previewBitmap = null
+        )
+        if (loadDetail) requestCameraDetailRefresh(streamKey, showLoading = false)
     }
 
     private fun selectHome() {
         detailRequestToken.incrementAndGet()
         resetSelectionToHome()
-        updateUiSnapshot()
-    }
-
-    private fun setFilterBuiltInCameras(enabled: Boolean) {
-        if (uiState.filterBuiltInCameras == enabled) return
-        getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("filter_builtin_cameras", enabled)
-            .apply()
-        if (enabled && selectedStreamKey?.startsWith(BUILTIN_PREFIX) == true) {
-            resetSelectionToHome()
-        }
-        uiState = uiState.copy(filterBuiltInCameras = enabled, previewBitmap = null)
-        uvcService?.setFilterBuiltInCameras(enabled)
-        updateUiSnapshot()
-    }
-
-    private fun setAllowBuiltInCustomProfiles(enabled: Boolean) {
-        if (uiState.allowBuiltInCustomProfiles == enabled) return
-        val service = uvcService
-        if (!enabled && service?.builtInSessions?.values?.any { it.isStreaming } == true) {
-            showToast(getString(R.string.stop_stream_before_changing_settings))
-            return
-        }
-        getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("allow_builtin_custom_profiles", enabled)
-            .apply()
-        service?.allowBuiltInCustomProfiles = enabled
-        if (!enabled) {
-            service?.builtInSessions?.values?.forEach { session ->
-                if (!session.isStreaming) service.resetBuiltInResolutionAndFps(session.key)
-            }
-        }
-        uiState = uiState.copy(allowBuiltInCustomProfiles = enabled, previewBitmap = null)
         updateUiSnapshot()
     }
 
@@ -841,12 +866,14 @@ class MainActivity : AppCompatActivity() {
             logToUI(getString(R.string.error_selection_incomplete))
             return
         }
-        val wh = selectedResolution.split("x")
+        val wh = parseUvcResolution(selectedResolution)
+        val format = parseUvcFormat(selectedResolution)
         service.startStreaming(
             session.fd,
-            wh.getOrNull(0)?.toIntOrNull() ?: 640,
-            wh.getOrNull(1)?.toIntOrNull() ?: 480,
-            selectedFps.toIntOrNull() ?: 30
+            wh?.first ?: 640,
+            wh?.second ?: 480,
+            selectedFps.toIntOrNull() ?: 30,
+            format
         ) {
             runOnUiThread { updateUiSnapshot() }
         }
@@ -892,10 +919,8 @@ class MainActivity : AppCompatActivity() {
                 val res = resolutionMap.keys.toList().getOrNull(session.selectedResPos) ?: return@mapNotNull null
                 val fps = resolutionMap[res].orEmpty().getOrNull(session.selectedFpsPos)?.toIntOrNull()
                     ?: return@mapNotNull null
-                val wh = res.split("x")
-                val width = wh.getOrNull(0)?.toIntOrNull() ?: 640
-                val height = wh.getOrNull(1)?.toIntOrNull() ?: 480
-                Triple(session, width to height, fps)
+                val size = parseUvcResolution(res) ?: (640 to 480)
+                Triple(session, size to parseUvcFormat(res), fps)
             }
             var remaining = targets.size
             if (remaining == 0) {
@@ -903,8 +928,10 @@ class MainActivity : AppCompatActivity() {
                 updateUiSnapshot()
                 return@postDelayed
             }
-            targets.forEach { (session, size, fps) ->
-                service.startStreaming(session.fd, size.first, size.second, fps) { finishBulkStart(--remaining) }
+            targets.forEach { (session, target, fps) ->
+                service.startStreaming(session.fd, target.first.first, target.first.second, fps, target.second) {
+                    finishBulkStart(--remaining)
+                }
             }
         }, 450L)
     }
@@ -967,25 +994,12 @@ class MainActivity : AppCompatActivity() {
         updateUiSnapshot()
     }
 
-    private fun applyHttpPort(portText: String) {
-        val normalizedPortText = portText.filter(Char::isDigit).take(5)
-        val port = normalizedPortText.toIntOrNull()
-        if (port == null || port !in 1..65535) {
-            showToast(getString(R.string.invalid_port))
-            return
-        }
-        getSharedPreferences("uvc_prefs", Context.MODE_PRIVATE).edit().putInt("http_port", port).apply()
-        uiState = uiState.copy(currentPortText = port.toString())
-        uvcService?.updateHttpPort(port)
-        updateUiSnapshot()
-    }
-
     private fun requestPermission(device: UsbDevice) {
         val now = System.currentTimeMillis()
         val lastDenied = permissionCooldowns[device.deviceName] ?: 0L
         if (now - lastDenied < 10_000L || requestingPermissions.contains(device.deviceName)) return
         requestingPermissions.add(device.deviceName)
-        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val manager = getSystemService(USB_SERVICE) as UsbManager
         val intent = Intent(actionUsbPermission).setPackage(packageName)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         manager.requestPermission(device, PendingIntent.getBroadcast(this, device.deviceId, intent, flags))
@@ -1074,7 +1088,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getUvcDevices(): List<UsbDevice> {
-        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val manager = getSystemService(USB_SERVICE) as UsbManager
         return manager.deviceList.values.filter {
             it.deviceClass == 239 || (0 until it.interfaceCount).any { i -> it.getInterface(i).interfaceClass == 14 }
         }
@@ -1085,10 +1099,26 @@ class MainActivity : AppCompatActivity() {
         formatString.split(";").forEach { part ->
             val segments = part.split(":")
             if (segments.size == 2) {
-                resolutionMap[segments[0]] = segments[1].split(",").filter { it.isNotBlank() }
+                val formatAndResolution = segments[0].split("|", limit = 2)
+                val key = if (formatAndResolution.size == 2) {
+                    "${formatAndResolution[0]} ${formatAndResolution[1]}"
+                } else {
+                    "MJPG ${segments[0]}"
+                }
+                resolutionMap[key] = segments[1].split(",").filter { it.isNotBlank() }
             }
         }
         return resolutionMap
+    }
+
+    private fun parseUvcFormat(display: String): String = display.substringBefore(' ', "MJPG")
+
+    private fun parseUvcResolution(display: String): Pair<Int, Int>? {
+        val resolution = display.substringAfter(' ', display)
+        val parts = resolution.split('x')
+        val width = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val height = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return width to height
     }
 
     private fun getLocalIpAddress(): String? = try {
@@ -1100,6 +1130,16 @@ class MainActivity : AppCompatActivity() {
         null
     } catch (_: Exception) {
         null
+    }
+
+    private fun getCachedLocalIpAddress(): String? {
+        val now = System.currentTimeMillis()
+        if (cachedLocalIpAddressAtMillis != 0L && now - cachedLocalIpAddressAtMillis < LOCAL_IP_CACHE_TTL_MS) {
+            return cachedLocalIpAddress
+        }
+        cachedLocalIpAddress = getLocalIpAddress()
+        cachedLocalIpAddressAtMillis = now
+        return cachedLocalIpAddress
     }
 
     private fun logToUI(msg: String) {
@@ -1144,5 +1184,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val UVC_PREFIX = "uvc:"
         private const val BUILTIN_PREFIX = "builtin:"
+        private const val LOCAL_IP_CACHE_TTL_MS = 30_000L
     }
 }

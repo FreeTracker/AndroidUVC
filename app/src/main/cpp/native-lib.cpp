@@ -108,6 +108,7 @@ struct CameraContext {
     std::atomic<uint64_t> frame_count{0};
     std::recursive_mutex buffer_mutex;
     std::mutex uvc_mutex; // Protects libuvc streaming operations
+    std::string active_format = "MJPG";
 
     std::atomic<bool> cleaned_up{false};
 
@@ -165,13 +166,53 @@ std::shared_ptr<CameraContext> get_camera_context(int fd) {
     return nullptr;
 }
 
-uvc_error_t negotiate_mjpeg_stream_ctrl(
+static const char *format_name_for_frame(uvc_frame_format format) {
+    switch (format) {
+        case UVC_FRAME_FORMAT_H264: return "H264";
+        case UVC_FRAME_FORMAT_YUYV: return "YUYV";
+        case UVC_FRAME_FORMAT_NV12: return "NV12";
+        case UVC_FRAME_FORMAT_MJPEG: return "MJPG";
+        default: return "UNKNOWN";
+    }
+}
+
+static bool is_supported_fourcc(const char *fourcc, uint8_t subtype) {
+    return strcmp(fourcc, "H264") == 0 ||
+           strcmp(fourcc, "H265") == 0 ||
+           strcmp(fourcc, "HEVC") == 0 ||
+           strcmp(fourcc, "YUY2") == 0 ||
+           strcmp(fourcc, "YUYV") == 0 ||
+           strcmp(fourcc, "NV12") == 0 ||
+           strcmp(fourcc, "MJPG") == 0 ||
+           strcmp(fourcc, "JPEG") == 0 ||
+           subtype == UVC_VS_FORMAT_MJPEG;
+}
+
+static const char *display_format_name(const char *fourcc, uint8_t subtype) {
+    if (strcmp(fourcc, "H265") == 0 || strcmp(fourcc, "HEVC") == 0) return "HEVC";
+    if (strcmp(fourcc, "H264") == 0) return "H264";
+    if (strcmp(fourcc, "NV12") == 0) return "NV12";
+    if (strcmp(fourcc, "YUY2") == 0 || strcmp(fourcc, "YUYV") == 0) return "YUYV";
+    if (strcmp(fourcc, "MJPG") == 0 || strcmp(fourcc, "JPEG") == 0 || subtype == UVC_VS_FORMAT_MJPEG) return "MJPG";
+    return "UNKNOWN";
+}
+
+static uvc_frame_format libuvc_format_for_name(const char *name) {
+    if (strcmp(name, "H264") == 0) return UVC_FRAME_FORMAT_H264;
+    if (strcmp(name, "NV12") == 0) return UVC_FRAME_FORMAT_NV12;
+    if (strcmp(name, "YUYV") == 0) return UVC_FRAME_FORMAT_YUYV;
+    if (strcmp(name, "MJPG") == 0) return UVC_FRAME_FORMAT_MJPEG;
+    return UVC_FRAME_FORMAT_UNKNOWN;
+}
+
+uvc_error_t negotiate_stream_ctrl(
         uvc_device_handle_t *devh,
         uvc_stream_ctrl_t *ctrl,
         int fd,
         int width,
         int height,
-        int fps) {
+        int fps,
+        const char *requested_format) {
     if (!devh || !ctrl) {
         return UVC_ERROR_INVALID_PARAM;
     }
@@ -181,7 +222,8 @@ uvc_error_t negotiate_mjpeg_stream_ctrl(
     while (format_desc) {
         char fourcc[5] = {0};
         memcpy(fourcc, format_desc->fourccFormat, 4);
-        if (strcmp(fourcc, "MJPG") == 0 || strcmp(fourcc, "JPEG") == 0 || format_desc->bDescriptorSubtype == UVC_VS_FORMAT_MJPEG) {
+        const char *format_name = display_format_name(fourcc, format_desc->bDescriptorSubtype);
+        if (strcmp(format_name, requested_format) == 0) {
             const uvc_frame_desc_t *frame_desc = format_desc->frame_descs;
             while (frame_desc) {
                 if (frame_desc->wWidth == width && frame_desc->wHeight == height) {
@@ -247,8 +289,9 @@ uvc_error_t negotiate_mjpeg_stream_ctrl(
         ctrl->dwFrameInterval = std::get<3>(candidate);
         ctrl->bmHint = (1 << 0);
 
-        LOGI("Native[%d]: Probing MJPEG candidate fmt=%u frame=%u if=%u interval=%u (~%d fps)",
+        LOGI("Native[%d]: Probing %s candidate fmt=%u frame=%u if=%u interval=%u (~%d fps)",
              fd,
+             requested_format,
              static_cast<unsigned>(ctrl->bFormatIndex),
              static_cast<unsigned>(ctrl->bFrameIndex),
              static_cast<unsigned>(ctrl->bInterfaceNumber),
@@ -281,7 +324,7 @@ void refresh_java_callback(JNIEnv *env, jobject thiz) {
     env->GetJavaVM(&g_jvm);
     g_java_callback_obj = env->NewGlobalRef(thiz);
     jclass service_class = env->GetObjectClass(thiz);
-    g_on_frame_mid = env->GetMethodID(service_class, "onFrameReady", "(II)V");
+    g_on_frame_mid = env->GetMethodID(service_class, "onFrameReady", "(IILjava/lang/String;II)V");
     env->DeleteLocalRef(service_class);
 }
 
@@ -298,7 +341,7 @@ void frame_callback(uvc_frame_t *frame, void *ptr) {
     CameraContext *ctx = (CameraContext*)ptr;
     ctx->frame_count++;
     
-    if (frame->frame_format != UVC_FRAME_FORMAT_MJPEG || !ctx->buffer_ptr) return;
+    if (!ctx->buffer_ptr) return;
     
     {
         std::lock_guard<std::recursive_mutex> lock(ctx->buffer_mutex);
@@ -321,7 +364,19 @@ void frame_callback(uvc_frame_t *frame, void *ptr) {
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
         if (g_java_callback_obj && g_on_frame_mid) {
-            env->CallVoidMethod(g_java_callback_obj, g_on_frame_mid, (jint)ctx->fd, (jint)frame->data_bytes);
+            const char *callback_format = ctx->active_format.empty()
+                                          ? format_name_for_frame(frame->frame_format)
+                                          : ctx->active_format.c_str();
+            jstring format = env->NewStringUTF(callback_format);
+            env->CallVoidMethod(
+                    g_java_callback_obj,
+                    g_on_frame_mid,
+                    (jint)ctx->fd,
+                    (jint)frame->data_bytes,
+                    format,
+                    (jint)frame->width,
+                    (jint)frame->height);
+            env->DeleteLocalRef(format);
             if (env->ExceptionCheck()) {
                 env->ExceptionClear();
             }
@@ -425,14 +480,15 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_getDeviceSupportedFormats(JNIEnv *e
         memcpy(fourcc, format_desc->fourccFormat, 4);
         LOGI("Native[%d]: format index=%u fourcc=%s bpp=%u subtype=%u",
              fd, format_desc->bFormatIndex, fourcc, format_desc->bBitsPerPixel, format_desc->bDescriptorSubtype);
-        if (strcmp(fourcc, "MJPG") == 0 || strcmp(fourcc, "JPEG") == 0 || format_desc->bDescriptorSubtype == UVC_VS_FORMAT_MJPEG) {
+        if (is_supported_fourcc(fourcc, format_desc->bDescriptorSubtype)) {
+            const char *format_name = display_format_name(fourcc, format_desc->bDescriptorSubtype);
             const uvc_frame_desc_t *frame_desc = format_desc->frame_descs;
             while (frame_desc) {
                 std::stringstream frame_log;
-                frame_log << "Native[" << fd << "]: MJPEG frame "
+                frame_log << "Native[" << fd << "]: " << format_name << " frame "
                           << frame_desc->wWidth << "x" << frame_desc->wHeight << " fps=";
                 std::stringstream mode_ss;
-                mode_ss << frame_desc->wWidth << "x" << frame_desc->wHeight << ":";
+                mode_ss << format_name << "|" << frame_desc->wWidth << "x" << frame_desc->wHeight << ":";
                 bool has_fps = false;
                 if (frame_desc->intervals) {
                     for (uint32_t *interval = frame_desc->intervals; *interval; ++interval) {
@@ -486,9 +542,13 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_detachServiceCallback(JNIEnv *env, 
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz, jint fd, jobject buffer, jint width, jint height, jint fps) {
+Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz, jint fd, jobject buffer, jint width, jint height, jint fps, jstring formatName) {
     auto ctx = get_camera_context(fd);
     if (!ctx || !buffer) return JNI_FALSE;
+    const char *requested_format_chars = formatName ? env->GetStringUTFChars(formatName, nullptr) : nullptr;
+    std::string requested_format_storage = requested_format_chars ? requested_format_chars : "MJPG";
+    if (requested_format_chars) env->ReleaseStringUTFChars(formatName, requested_format_chars);
+    const char *requested_format = requested_format_storage.c_str();
 
     auto *buffer_ptr = (uint8_t*)env->GetDirectBufferAddress(buffer);
     const jlong buffer_capacity = env->GetDirectBufferCapacity(buffer);
@@ -497,8 +557,8 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
         return JNI_FALSE;
     }
 
-    LOGI("Native[%d]: startUVC request width=%d height=%d fps=%d bufferCapacity=%lld",
-         fd, width, height, fps, static_cast<long long>(buffer_capacity));
+    LOGI("Native[%d]: startUVC request format=%s width=%d height=%d fps=%d bufferCapacity=%lld",
+         fd, requested_format, width, height, fps, static_cast<long long>(buffer_capacity));
 
     {
         std::lock_guard<std::recursive_mutex> lock(ctx->buffer_mutex);
@@ -506,6 +566,7 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
         ctx->java_buffer = env->NewGlobalRef(buffer);
         ctx->buffer_ptr = buffer_ptr;
         ctx->buffer_capacity = buffer_capacity;
+        ctx->active_format = requested_format;
     }
 
     std::unique_lock<std::mutex> uvc_lock(ctx->uvc_mutex);
@@ -521,7 +582,7 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
     if (ctx->cleaned_up || !ctx->devh) return JNI_FALSE;
 
     uvc_stream_ctrl_t ctrl;
-    uvc_error_t res = negotiate_mjpeg_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps);
+    uvc_error_t res = negotiate_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps, requested_format);
     
     if (res != UVC_SUCCESS) {
         LOGE("Native[%d]: Failed to get stream ctrl (%s), retrying...", fd, uvc_strerror(res));
@@ -529,13 +590,13 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         uvc_lock.lock();
         if (ctx->cleaned_up || !ctx->devh) return JNI_FALSE;
-        res = negotiate_mjpeg_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps);
+        res = negotiate_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps, requested_format);
     }
 
     if (res == UVC_SUCCESS) {
         res = uvc_start_streaming(ctx->devh, &ctrl, frame_callback, (void*)ctx.get(), 0);
         if (res == UVC_SUCCESS) {
-            LOGI("Native[%d]: Streaming started at %dx%d@%d", fd, width, height, fps);
+            LOGI("Native[%d]: Streaming started %s at %dx%d@%d", fd, requested_format, width, height, fps);
             return JNI_TRUE;
         } else {
             LOGE("Native[%d]: Failed to start streaming: %s", fd, uvc_strerror(res));

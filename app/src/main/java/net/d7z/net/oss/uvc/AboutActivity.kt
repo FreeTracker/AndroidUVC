@@ -2,14 +2,15 @@ package net.d7z.net.oss.uvc
 
 import android.content.Intent
 import android.content.res.Resources
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.d7z.net.oss.uvc.ui.screen.AboutNoticePayloads
@@ -43,7 +44,7 @@ class AboutActivity : AppCompatActivity() {
     }
 
     private fun openExternalUrl(url: String) {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
     }
 }
 
@@ -53,16 +54,19 @@ private fun AboutRoute(
     onOpenRepository: () -> Unit,
     onOpenNotice: (title: String, text: String, sourceUrl: String, noticeType: String) -> Unit
 ) {
-    val context = LocalContext.current
-    val payloads by produceState<AboutNoticePayloads?>(initialValue = null, context) {
+    val resources = LocalResources.current
+    val payloads by produceState<AboutNoticePayloads?>(initialValue = null, resources) {
         value = withContext(Dispatchers.IO) {
             AboutNoticePayloads(
-                projectLicenseText = context.resources.readCompressedRawText(R.raw.project_license),
-                libusbNoticeText = context.resources.readCompressedRawText(R.raw.libusb_notice),
-                libuvcLicenseText = context.resources.readCompressedRawText(R.raw.libuvc_license)
+                projectLicenseText = resources.readCompressedRawText(R.raw.project_license),
+                libusbNoticeText = resources.readCompressedRawText(R.raw.libusb_notice),
+                libuvcLicenseText = resources.readCompressedRawText(R.raw.libuvc_license)
             )
         }
     }
+    val projectLicenseTitle = stringResource(R.string.about_notice_project_license_title)
+    val projectRepositoryUrl = stringResource(R.string.about_project_repository_url)
+    val projectNoticeType = stringResource(R.string.about_notice_type_project)
 
     AboutScreen(
         noticePayloads = payloads,
@@ -71,10 +75,10 @@ private fun AboutRoute(
         onOpenProjectLicense = {
             payloads?.let {
                 onOpenNotice(
-                    context.getString(R.string.about_notice_project_license_title),
+                    projectLicenseTitle,
                     it.projectLicenseText,
-                    context.getString(R.string.about_project_repository_url),
-                    context.getString(R.string.about_notice_type_project)
+                    projectRepositoryUrl,
+                    projectNoticeType
                 )
             }
         },

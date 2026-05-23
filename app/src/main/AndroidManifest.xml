@@ -62,6 +62,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".NoticeTextActivity"
             android:exported="false" />
     </application>

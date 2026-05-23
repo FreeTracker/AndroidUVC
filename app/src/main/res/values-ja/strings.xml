@@ -4,10 +4,11 @@
     <string name="bandwidth_title">帯域幅</string>
     <string name="avg_fps_title">平均 FPS</string>
     <string name="server_ip_title">サーバー IP</string>
-    <string name="streams_prefix">ストリーム: </string>
+    <string name="streams_prefix">ストリーム:</string>
     <string name="system_messages_title">システムメッセージ</string>
     <string name="preview_off_text">プレビューオフ</string>
     <string name="web_url_label">ウェブ URL: http://%1$s:%2$d</string>
+    <string name="rtsp_url_label">RTSP URL: rtsp://%1$s:%2$d</string>
     <string name="select_camera">カメラを選択</string>
     <string name="refresh">更新</string>
     <string name="usb_status_not_connected">USB: 未接続</string>
@@ -23,7 +24,7 @@
     <string name="preview_label_id_only">カメラ %d</string>
     <string name="preview_disabled_hint">プレビュー無効\n(CPU 節約)</string>
     <string name="logs_header">ログ:\n</string>
-    <string name="no_uvc_device">UVC デバイスなし</string>
+    <string name="no_uvc_device">USB カメラなし</string>
     <string name="bandwidth_label">%1$.1f Mbps</string>
     <string name="avg_fps_label">%1$.1f</string>
     <string name="none">なし</string>
@@ -33,9 +34,11 @@
     <string name="no_device_selected">デバイスが選択されていません。</string>
     <string name="camera_initializing_wait">カメラを初期化中です、お待ちください...</string>
     <string name="error_selection_incomplete">エラー: 解像度または FPS が選択されていません。</string>
-    
+
     <string name="perm_title">権限が必要です</string>
-    <string name="perm_description">高品質な UVC ストリーミング体験を提供するため、このアプリはカメラ、マイク、および USB ハードウェアへのアクセス権限が必要です。</string>
+    <string name="perm_description">高品質な USB カメラストリーミング体験を提供するため、このアプリはカメラ、マイク、および USB
+        ハードウェアへのアクセス権限が必要です。
+    </string>
     <string name="grant_permissions">権限を許可</string>
     <string name="connected_cameras">接続中のカメラ</string>
     <string name="active_streams">配信中ストリーム</string>
@@ -43,20 +46,25 @@
     <string name="bandwidth_metric">帯域幅</string>
     <string name="open_cameras">カメラ一覧を開く</string>
     <string name="home_status_overview">ステータス概要</string>
-    <string name="control_deck">コントロールデッキ</string>
-    <string name="drawer_description">ネットワーク状態の確認、カメラ切替、配信設定の確認を一つのドロワーで行えます。</string>
     <string name="connected_short">接続中</string>
     <string name="live_short">ライブ</string>
     <string name="home">ホーム</string>
+    <string name="settings">設定</string>
     <string name="connected_cameras_section">接続中のカメラ</string>
-    <string name="no_uvc_cameras_detected">表示中のカメラはありません。UVC デバイスを接続するか、内蔵カメラフィルターを無効にしてください。</string>
+    <string name="no_uvc_cameras_detected">表示中のカメラはありません。USB
+        カメラを接続するか、内蔵カメラフィルターを無効にしてください。
+    </string>
     <string name="network_endpoint">ネットワークエンドポイント</string>
-    <string name="network_endpoint_description">同じネットワーク上のブラウザやクライアントにこのアドレスを共有してください。</string>
+    <string name="network_endpoint_description">
+        同じネットワーク上のブラウザやクライアントにこのアドレスを共有してください。
+    </string>
     <string name="http_port">HTTP ポート</string>
+    <string name="rtsp_port">RTSP ポート</string>
     <string name="apply">適用</string>
+    <string name="settings_saved">設定を保存しました</string>
     <string name="edit">変更</string>
     <string name="connection_deck">接続状況</string>
-    <string name="start_all_streams">UVC を開始</string>
+    <string name="start_all_streams">USB カメラを開始</string>
     <string name="stop_all_streams">一括停止</string>
     <string name="no_camera_sessions_active">まだ利用可能なカメラセッションはありません。</string>
     <string name="ready_short">準備完了</string>
@@ -67,7 +75,8 @@
     <string name="choose">選択</string>
     <string name="start_stream">配信開始</string>
     <string name="stop_stream">配信停止</string>
-    <string name="preview_control_hint">プレビュー操作は上部プレーヤーに固定されているため、配信設定に集中できます。</string>
+    <string name="preview_control_hint">プレビュー操作は上部プレーヤーに固定されているため、配信設定に集中できます。
+    </string>
     <string name="technical_profile">技術情報</string>
     <string name="preview_content_description">プレビュー</string>
     <string name="live_stream">ライブ配信</string>
@@ -87,53 +96,77 @@
     <string name="front_camera">前面カメラ</string>
     <string name="discovered_short">検出済み</string>
     <string name="http_stream_url">HTTP 配信 URL</string>
+    <string name="rtsp_stream_url">RTSP 配信 URL</string>
     <string name="usb_path">USB パス</string>
     <string name="vendor_product">ベンダー/製品</string>
     <string name="fd_label">FD</string>
     <string name="preview_buffer">プレビューバッファ</string>
-    <string name="start_gate_description">カメラダッシュボードに入る前に、ランタイム権限、バッテリー最適化の除外、USB アクセスを許可してください。</string>
+    <string name="start_gate_description">カメラダッシュボードに入る前に、ランタイム権限、バッテリー最適化の除外、USB
+        アクセスを許可してください。
+    </string>
     <string name="runtime_permissions_title">ランタイム権限</string>
     <string name="battery_optimization_title">バッテリー最適化</string>
     <string name="usb_permissions_title">USB アクセス</string>
     <string name="permissions_ready">準備完了</string>
-    <string name="runtime_permissions_needed">カメラ、マイク、通知、およびプラットフォーム固有の権限がまだ必要です。</string>
-    <string name="battery_optimization_needed">バックグラウンドで長時間ストリーミングしても Android がカメラ取得を停止しないよう、バッテリー最適化から除外してください。</string>
-    <string name="usb_permissions_needed">少なくとも 1 台の接続済み UVC デバイスで USB 許可が必要です。</string>
+    <string name="runtime_permissions_needed">カメラ、マイク、通知、およびプラットフォーム固有の権限がまだ必要です。
+    </string>
+    <string name="battery_optimization_needed">バックグラウンドで長時間ストリーミングしても Android
+        がカメラ取得を停止しないよう、バッテリー最適化から除外してください。
+    </string>
+    <string name="usb_permissions_needed">少なくとも 1 台の接続済み USB カメラで USB 許可が必要です。</string>
     <string name="usb_permission_requesting">システムの USB 許可ダイアログの完了を待機しています。</string>
     <string name="open_dashboard">ダッシュボードを開く</string>
+    <string name="ignore_battery_optimization">バッテリー最適化から除外</string>
     <string name="grant_usb_access">USB アクセスを許可</string>
     <string name="ready_status">準備完了</string>
     <string name="usb_permission_dialog_title">USB 権限が必要です</string>
-    <string name="usb_permission_dialog_message">次に、接続済み USB カメラへのアクセス許可をシステムが要求します。ダッシュボードに進むため許可してください。</string>
+    <string name="usb_permission_dialog_message">次に、接続済み USB
+        カメラへのアクセス許可をシステムが要求します。ダッシュボードに進むため許可してください。
+    </string>
     <string name="continue_action">続行</string>
     <string name="cancel">キャンセル</string>
     <string name="preview_requires_streaming">プレビューを有効にする前に配信を開始してください。</string>
     <string name="preview_not_available_for_high_speed">このカメラ設定はローカルプレビューに対応していません。</string>
-    <string name="builtin_camera_single_stream_only">内蔵カメラは複数同時ストリームに対応していません。実行中の内蔵カメラを先に停止してください。</string>
+    <string name="builtin_camera_single_stream_only">
+        内蔵カメラは複数同時ストリームに対応していません。実行中の内蔵カメラを先に停止してください。
+    </string>
     <string name="stop_stream_before_changing_settings">解像度や FPS を変更する前に配信を停止してください。</string>
-    <string name="builtin_custom_fps_warning">プリセット外のリフレッシュレートは起動失敗やカメラハードウェア損傷の原因になる可能性があります。リスクを理解したうえで開始してください。</string>
+    <string name="builtin_custom_fps_warning">
+        プリセット外のリフレッシュレートは起動失敗やカメラハードウェア損傷の原因になる可能性があります。リスクを理解したうえで開始してください。
+    </string>
     <string name="invalid_builtin_custom_profile">開始前に有効なカスタム解像度と FPS を入力してください。</string>
     <string name="invalid_port">1 から 65535 の有効なポートを入力してください。</string>
+    <string name="ports_must_be_unique">HTTP と RTSP のポートは別々にしてください。</string>
     <string name="preview_state_stream_stopped">配信停止中</string>
-    <string name="preview_state_stream_stopped_body">ローカルプレビューで映像を受け取るには、まず配信を開始してください。</string>
+    <string name="preview_state_stream_stopped_body">
+        ローカルプレビューで映像を受け取るには、まず配信を開始してください。
+    </string>
     <string name="preview_state_disabled">プレビュー無効</string>
     <string name="preview_state_disabled_body">配信は有効です。プレビューボタンでローカルフレームを表示できます。</string>
     <string name="preview_state_waiting">フレーム待機中</string>
-    <string name="preview_state_waiting_body">配信は開始されています。カメラが最初のフレームを送信すると、ここに映像が表示されます。</string>
+    <string name="preview_state_waiting_body">
+        配信は開始されています。カメラが最初のフレームを送信すると、ここに映像が表示されます。
+    </string>
     <string name="preview_not_supported">プレビューを利用できません</string>
-    <string name="preview_not_supported_body">このカメラはストリーム出力のみ提供します。このソースではローカルプレビューを利用できません。</string>
+    <string name="preview_not_supported_body">
+        このカメラはストリーム出力のみ提供します。このソースではローカルプレビューを利用できません。
+    </string>
     <string name="about">このアプリについて</string>
     <string name="about_title">Android Camera について</string>
     <string name="about_project_heading">プロジェクト情報</string>
     <string name="about_project_name">Android Camera</string>
-    <string name="about_project_summary">ネイティブ USB キャプチャと Compose 制御画面を備えた Android カメラ配信アプリです。</string>
+    <string name="about_project_summary">ネイティブ USB キャプチャと Compose 制御画面を備えた Android
+        カメラ配信アプリです。
+    </string>
     <string name="about_project_repository">プロジェクトリポジトリ</string>
     <string name="about_project_repository_url">https://github.com/FreeTracker/AndroidUVC</string>
     <string name="about_project_license">プロジェクトライセンス</string>
     <string name="about_project_license_value">GPL-3.0-or-later</string>
     <string name="about_project_copyright">著作権</string>
     <string name="about_project_copyright_value">Copyright (c) Android Camera contributors</string>
-    <string name="about_project_notice">このアプリには、それぞれ独自のライセンスと通知を持つ追加のサードパーティコンポーネントが含まれています。</string>
+    <string name="about_project_notice">
+        このアプリには、それぞれ独自のライセンスと通知を持つ追加のサードパーティコンポーネントが含まれています。
+    </string>
     <string name="about_version">バージョン</string>
     <string name="about_open_source_notices">オープンソース通知</string>
     <string name="about_native_dependencies">同梱ネイティブ依存関係</string>
@@ -146,16 +179,28 @@
     <string name="about_notice_libuvc_title">libuvc ライセンス</string>
     <string name="about_notice_type_project">プロジェクト</string>
     <string name="about_notice_type_library">ライブラリ</string>
+    <string name="about_bundled_subtree">同梱ソースサブツリー</string>
+    <string name="about_libusb_description">アプリケーション実行時にリンクされるネイティブ USB アクセス層です。</string>
+    <string name="about_libuvc_description">配信パイプラインで使用されるネイティブ USB カメラキャプチャ層です。</string>
+    <string name="about_view_license">ライセンスを表示</string>
+    <string name="about_unknown_license">不明</string>
+    <string name="about_unspecified_version">未指定</string>
     <string name="about_loading">通知を読み込み中</string>
     <string name="about_loading_body">同梱ライセンスファイルを展開し、依存関係リストを準備しています。</string>
-    <string name="about_open_source_notices_body">同梱ネイティブコンポーネントとスキャンされた Gradle 依存関係をまとめて表示します。</string>
+    <string name="about_open_source_notices_body">同梱ネイティブコンポーネントとスキャンされた Gradle
+        依存関係をまとめて表示します。
+    </string>
     <string name="about_source_unavailable">ソースを利用できません</string>
-    <string name="source_uvc">UVC</string>
+    <string name="source_uvc">USB カメラ</string>
     <string name="source_builtin">内蔵</string>
     <string name="filter_builtin_cameras">内蔵カメラをフィルター</string>
-    <string name="filter_builtin_cameras_description">有効にすると、内蔵カメラを停止したままカメラ一覧から非表示にします。</string>
+    <string name="filter_builtin_cameras_description">
+        有効にすると、内蔵カメラを停止したままカメラ一覧から非表示にします。
+    </string>
     <string name="allow_builtin_custom_profiles">内蔵カメラのカスタム設定を許可</string>
-    <string name="allow_builtin_custom_profiles_description">内蔵カメラで解像度と FPS の手動入力を有効にします。既定では無効で、無効に戻すと既定の解像度と FPS に戻ります。</string>
+    <string name="allow_builtin_custom_profiles_description">内蔵カメラで解像度と FPS の手動入力を有効にします。既定では無効で、無効に戻すと既定の解像度と
+        FPS に戻ります。
+    </string>
     <string name="http_preview_url">HTTP プレビュー URL</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">エンコードモード</string>
@@ -180,9 +225,6 @@
     <string name="zoom_ratio_format">ズーム倍率（%1$s）</string>
     <string name="zoom_range_format">範囲: %1$s</string>
     <string name="torch">ライト</string>
-    <string name="battery_optimization">バッテリー最適化</string>
     <string name="ignored">除外済み</string>
     <string name="not_ignored">未除外</string>
-    <string name="ignore_battery_optimization">バッテリー最適化から除外</string>
-    <string name="ignore_battery_optimization_hint">長時間ストリーミングする場合に推奨されます。バッテリー最適化が有効なままだと、Android がカメラ取得を停止することがあります。</string>
 </resources>

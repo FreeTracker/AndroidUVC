@@ -1,15 +1,31 @@
 package net.d7z.net.oss.uvc.ui.screen
 
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -23,29 +39,38 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import net.d7z.net.oss.uvc.R
 import net.d7z.net.oss.uvc.ui.component.EventLogPanel
 import net.d7z.net.oss.uvc.ui.component.rememberStatusTone
 import net.d7z.net.oss.uvc.ui.component.StatusChip
 import net.d7z.net.oss.uvc.ui.model.BuiltInControlsUi
+import net.d7z.net.oss.uvc.ui.model.CameraDetailUi
 import net.d7z.net.oss.uvc.ui.model.CameraSourceType
 import net.d7z.net.oss.uvc.ui.model.MainUiCallbacks
 import net.d7z.net.oss.uvc.ui.model.MainUiState
+import kotlin.time.Duration.Companion.milliseconds
+
+private const val MIN_CAMERA_DETAIL_SKELETON_MS = 400L
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -53,30 +78,59 @@ fun CameraDetailScreen(
     selectedName: String?,
     state: MainUiState,
     callbacks: MainUiCallbacks,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewContent: @Composable (() -> Unit)? = null
 ) {
-    val detail = state.cameraDetail
-    if (detail == null || detail.streamKey != selectedName) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.camera_pending),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Serif
-                )
-                Text(
-                    stringResource(R.string.camera_pending_description),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(onClick = callbacks.onSelectHome) { Text(stringResource(R.string.back_home)) }
-            }
+    val loadedDetail = state.cameraDetail?.takeIf { it.streamKey == selectedName }
+    val skeletonStartedAtMillis = remember(selectedName) { SystemClock.elapsedRealtime() }
+    var showLoadedContent by remember(selectedName) { mutableStateOf(false) }
+    LaunchedEffect(selectedName, loadedDetail?.streamKey) {
+        if (loadedDetail == null) {
+            showLoadedContent = false
+        } else {
+            val elapsed = SystemClock.elapsedRealtime() - skeletonStartedAtMillis
+            val remaining = (MIN_CAMERA_DETAIL_SKELETON_MS - elapsed).coerceAtLeast(0L)
+            if (remaining > 0L) delay(remaining.milliseconds)
+            showLoadedContent = true
         }
-        return
     }
+    val displayDetail = loadedDetail.takeIf { showLoadedContent }
+    AnimatedContent(
+        targetState = displayDetail != null,
+        transitionSpec = {
+            if (targetState) {
+                fadeIn(animationSpec = tween(durationMillis = 180)) togetherWith
+                        fadeOut(animationSpec = tween(durationMillis = 90))
+            } else {
+                fadeIn(animationSpec = tween(durationMillis = 0)) togetherWith
+                        fadeOut(animationSpec = tween(durationMillis = 0))
+            }
+        },
+        label = "camera-detail-loaded"
+    ) { loaded ->
+        if (loaded && displayDetail != null) {
+            CameraDetailLoadedContent(
+                detail = displayDetail,
+                state = state,
+                callbacks = callbacks,
+                modifier = modifier,
+                previewContent = previewContent
+            )
+        } else {
+            CameraDetailSkeletonScreen(modifier = modifier)
+        }
+    }
+}
 
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun CameraDetailLoadedContent(
+    detail: CameraDetailUi,
+    state: MainUiState,
+    callbacks: MainUiCallbacks,
+    modifier: Modifier = Modifier,
+    previewContent: @Composable (() -> Unit)? = null
+) {
     val resolutionMenuExpanded = remember { mutableStateOf(false) }
     val fpsMenuExpanded = remember { mutableStateOf(false) }
     val statusTone = rememberStatusTone(detail.status)
@@ -97,6 +151,8 @@ fun CameraDetailScreen(
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        previewContent?.invoke()
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -315,6 +371,99 @@ fun CameraDetailScreen(
 
         EventLogPanel(logLines = state.logLines, onClearLogs = callbacks.onClearLogs)
     }
+}
+
+@Composable
+private fun CameraDetailSkeletonScreen(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "camera-detail-prefill")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 760, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "camera-detail-placeholder-pulse"
+    )
+    val blockColor = lerp(
+        MaterialTheme.colorScheme.surfaceVariant,
+        MaterialTheme.colorScheme.surfaceContainerHighest,
+        pulse
+    )
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 7.4f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(blockColor)
+            )
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SkeletonBlock(blockColor, Modifier.fillMaxWidth(0.52f).height(24.dp))
+                        SkeletonBlock(blockColor, Modifier.fillMaxWidth(0.76f).height(16.dp))
+                    }
+                    SkeletonBlock(blockColor, Modifier.padding(start = 12.dp).height(34.dp).fillMaxWidth(0.22f))
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    maxItemsInEachRow = 2
+                ) {
+                    SkeletonBlock(blockColor, Modifier.weight(1f).height(62.dp))
+                    SkeletonBlock(blockColor, Modifier.weight(1f).height(62.dp))
+                }
+
+                SkeletonBlock(blockColor, Modifier.fillMaxWidth().height(48.dp))
+                SkeletonBlock(blockColor, Modifier.fillMaxWidth(0.68f).height(14.dp))
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SkeletonBlock(blockColor, Modifier.fillMaxWidth(0.46f).height(24.dp))
+                repeat(4) {
+                    SkeletonBlock(blockColor, Modifier.fillMaxWidth().height(16.dp))
+                    SkeletonBlock(blockColor, Modifier.fillMaxWidth(0.72f).height(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonBlock(blockColor: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(blockColor)
+    )
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

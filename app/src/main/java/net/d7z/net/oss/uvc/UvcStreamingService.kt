@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -35,18 +34,31 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import fi.iki.elonen.NanoHTTPD
+import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
@@ -142,14 +154,32 @@ class UvcStreamingService : Service() {
         val isKeyFrame: Boolean
     )
 
+    class EncodedAccessUnitSnapshot(
+        val id: Long,
+        val codec: BuiltInVideoCodec,
+        val bytes: ByteArray,
+        val ptsUs: Long,
+        val isKeyFrame: Boolean,
+        val width: Int,
+        val height: Int
+    )
+
     class VideoAccessUnit(
         val bytes: ByteArray,
         val isKeyFrame: Boolean
     )
 
+    class UvcRawFrame(
+        val bytes: ByteArray,
+        val format: String,
+        val width: Int,
+        val height: Int,
+        val ptsUs: Long
+    )
+
     class MjpegFrameHub {
         @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-        private val lock = java.lang.Object()
+        private val lock = Object()
         private var frameId = 0L
         private var jpegBytes = ByteArray(0)
 
@@ -181,10 +211,12 @@ class UvcStreamingService : Service() {
 
     inner class EncodedVideoHub {
         @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-        private val lock = java.lang.Object()
+        private val lock = Object()
         private var chunkId = 0L
+        private var accessUnitId = 0L
         private var parameterSetsAnnexB = ByteArray(0)
         private val chunks = ArrayDeque<EncodedChunkSnapshot>()
+        private val accessUnits = ArrayDeque<EncodedAccessUnitSnapshot>()
 
         fun publishCodecConfig(codec: BuiltInVideoCodec, bytes: ByteArray) {
             synchronized(lock) {
@@ -230,17 +262,56 @@ class UvcStreamingService : Service() {
             }
         }
 
+        fun publishAccessUnit(
+            codec: BuiltInVideoCodec,
+            bytes: ByteArray,
+            ptsUs: Long,
+            isKeyFrame: Boolean,
+            width: Int,
+            height: Int
+        ) {
+            if (bytes.isEmpty() || codec == BuiltInVideoCodec.AV1) return
+            synchronized(lock) {
+                accessUnitId += 1
+                accessUnits.addLast(
+                    EncodedAccessUnitSnapshot(
+                        accessUnitId,
+                        codec,
+                        bytes,
+                        ptsUs,
+                        isKeyFrame,
+                        width,
+                        height
+                    )
+                )
+                while (accessUnits.size > RTP_HISTORY_MAX_FRAMES) {
+                    accessUnits.removeFirst()
+                }
+                lock.notifyAll()
+            }
+        }
+
         fun initialChunkCursor(): Long = synchronized(lock) {
             chunks.lastOrNull { it.isKeyFrame }?.let { return@synchronized it.id - 1L }
             chunks.firstOrNull()?.let { return@synchronized it.id - 1L }
             -1L
         }
 
+        fun initialAccessUnitCursor(): Long = synchronized(lock) {
+            accessUnits.lastOrNull { it.isKeyFrame }?.let { return@synchronized it.id - 1L }
+            accessUnits.lastOrNull()?.let { return@synchronized it.id - 1L }
+            accessUnitId
+        }
+
+        fun parameterSets(): ByteArray = synchronized(lock) { parameterSetsAnnexB }
+
         fun reset() {
             synchronized(lock) {
                 chunkId = 0L
+                accessUnitId = 0L
                 parameterSetsAnnexB = ByteArray(0)
                 chunks.clear()
+                accessUnits.clear()
                 lock.notifyAll()
             }
         }
@@ -250,6 +321,23 @@ class UvcStreamingService : Service() {
             synchronized(lock) {
                 while (true) {
                     chunks.firstOrNull { it.id > lastSeenId }?.let { return it }
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0L) return null
+                    try {
+                        lock.wait(remaining)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return null
+                    }
+                }
+            }
+        }
+
+        fun awaitNextAccessUnit(lastSeenId: Long, timeoutMs: Long): EncodedAccessUnitSnapshot? {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            synchronized(lock) {
+                while (true) {
+                    accessUnits.firstOrNull { it.id > lastSeenId }?.let { return it }
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0L) return null
                     try {
@@ -404,7 +492,7 @@ class UvcStreamingService : Service() {
         }
     }
 
-    class CameraSession(
+    inner class CameraSession(
         val index: Int,
         val fd: Int,
         val device: UsbDevice,
@@ -412,12 +500,18 @@ class UvcStreamingService : Service() {
     ) {
         val buffer: ByteBuffer = ByteBuffer.allocateDirect(FRAME_BUFFER_SIZE_BYTES)
         val frameHub = MjpegFrameHub()
+        val encodedVideoHub = EncodedVideoHub()
+        val rawFrameQueue = ArrayBlockingQueue<UvcRawFrame>(1)
         val frameCount = AtomicLong(0)
         val stateLock = Any()
 
         @Volatile
         var state: SessionState = SessionState.IDLE
         var supportedFormats: String = ""
+        var streamFormat: String = "MJPG"
+        var actualEncoding: String = "Idle"
+        var actualVideoCodec: BuiltInVideoCodec? = null
+        var rawEncoder: UvcRawEncoder? = null
         var selectedResPos: Int = 0
         var selectedFpsPos: Int = 0
         var isPreviewEnabled: Boolean = false
@@ -425,6 +519,125 @@ class UvcStreamingService : Service() {
 
         val isStreaming: Boolean
             get() = state == SessionState.STREAMING
+    }
+
+    inner class UvcRawEncoder(
+        private val session: CameraSession,
+        private val width: Int,
+        private val height: Int,
+        private val fps: Int,
+        private val codec: BuiltInVideoCodec
+    ) {
+        @Volatile
+        private var running = false
+        private var mediaCodec: MediaCodec? = null
+        private var worker: Thread? = null
+
+        fun start(): Boolean {
+            return try {
+                val encoder = MediaCodec.createEncoderByType(codec.mimeType)
+                val colorFormat = selectYuvColorFormat(codec) ?: return false
+                val format = MediaFormat.createVideoFormat(codec.mimeType, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
+                    setInteger(MediaFormat.KEY_BIT_RATE, recommendedUvcVideoBitRate(width, height, fps, codec))
+                    setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        setInteger(MediaFormat.KEY_LATENCY, 1)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    }
+                }
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                encoder.start()
+                mediaCodec = encoder
+                running = true
+                worker = Thread({ encodeLoop(encoder, colorFormat) }, "uvc-encoder-${session.index}").apply { start() }
+                true
+            } catch (e: Exception) {
+                log("Cam ${session.index} encoder setup failed: ${e.message}")
+                stop()
+                false
+            }
+        }
+
+        fun stop() {
+            running = false
+            worker?.interrupt()
+            runCatching { mediaCodec?.stop() }
+            runCatching { mediaCodec?.release() }
+            mediaCodec = null
+            worker = null
+            session.rawFrameQueue.clear()
+        }
+
+        private fun encodeLoop(encoder: MediaCodec, colorFormat: Int) {
+            val bufferInfo = MediaCodec.BufferInfo()
+            while (running) {
+                try {
+                    val frame = session.rawFrameQueue.take()
+                    val inputIndex = encoder.dequeueInputBuffer(10_000)
+                    if (inputIndex >= 0) {
+                        val input = encoder.getInputBuffer(inputIndex)
+                        input?.clear()
+                        input?.put(convertRawFrameToEncoderYuv(frame, colorFormat))
+                        encoder.queueInputBuffer(inputIndex, 0, input?.position() ?: 0, frame.ptsUs, 0)
+                    }
+                    drainEncoder(encoder, bufferInfo)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                } catch (e: Exception) {
+                    if (running) log("Cam ${session.index} encoder failed: ${e.message}")
+                }
+            }
+            runCatching { drainEncoder(encoder, bufferInfo) }
+        }
+
+        private fun drainEncoder(encoder: MediaCodec, bufferInfo: MediaCodec.BufferInfo) {
+            while (true) {
+                val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 0)
+                if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) return
+                if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    session.encodedVideoHub.publishOutputFormat(codec, encoder.outputFormat)
+                    continue
+                }
+                if (outputIndex < 0) continue
+                try {
+                    val output = encoder.getOutputBuffer(outputIndex)
+                    if (output != null && bufferInfo.size > 0) {
+                        output.position(bufferInfo.offset)
+                        output.limit(bufferInfo.offset + bufferInfo.size)
+                        val bytes = ByteArray(bufferInfo.size)
+                        output.get(bytes)
+                        val isConfig = bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        val isKeyFrame = bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        if (isConfig) {
+                            session.encodedVideoHub.publishCodecConfig(codec, bytes)
+                        } else {
+                            val accessUnit = session.encodedVideoHub.prepareAccessUnit(codec, bytes, isKeyFrame)
+                            if (accessUnit != null) {
+                                session.encodedVideoHub.publishAccessUnit(
+                                    codec,
+                                    accessUnit.bytes,
+                                    bufferInfo.presentationTimeUs,
+                                    accessUnit.isKeyFrame,
+                                    width,
+                                    height
+                                )
+                                session.frameCount.incrementAndGet()
+                            }
+                        }
+                    }
+                } finally {
+                    encoder.releaseOutputBuffer(outputIndex, false)
+                }
+            }
+        }
     }
 
     inner class BuiltInCameraSession(
@@ -573,7 +786,12 @@ class UvcStreamingService : Service() {
 
     @Volatile
     var allowBuiltInCustomProfiles: Boolean = false
-    private var server: MjpegServer? = null
+    private var server: CameraHttpServer? = null
+    private var rtspServer: RtspServer? = null
+
+    @Volatile
+    var rtspPort: Int = RTSP_PORT
+        private set
     val totalSentBytes = AtomicLong(0)
     private val initializingDevices = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private var isForeground = false
@@ -605,6 +823,11 @@ class UvcStreamingService : Service() {
         private const val PREFS_NAME = "uvc_prefs"
         private const val BUILT_IN_SETTINGS_PREFIX = "builtin_settings_"
         private const val BOUNDARY = "--boundary"
+        const val RTSP_PORT = 8554
+        private const val RTP_PAYLOAD_TYPE = 96
+        private const val RTP_CLOCK_RATE = 90_000L
+        private const val RTP_MTU_BYTES = 1200
+        private const val RTP_HISTORY_MAX_FRAMES = 120
         private const val TS_PACKET_SIZE = 188
         private const val PAT_PID = 0x0000
         private const val PMT_PID = 0x1000
@@ -635,11 +858,12 @@ class UvcStreamingService : Service() {
     override fun onCreate() {
         super.onCreate()
         attachServiceCallback()
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         filterBuiltInCameras = prefs.getBoolean("filter_builtin_cameras", true)
         allowBuiltInCustomProfiles = prefs.getBoolean("allow_builtin_custom_profiles", false)
         if (!filterBuiltInCameras) discoverBuiltInCameras()
         startHttpServer(prefs.getInt("http_port", 8080))
+        startRtspServer(prefs.getInt("rtsp_port", RTSP_PORT))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -648,6 +872,7 @@ class UvcStreamingService : Service() {
         sessionsByFd.keys.toList().forEach { releaseCamera(it) }
         builtInSessions.keys.toList().forEach { stopBuiltInCamera(it) }
         server?.stop()
+        rtspServer?.stop()
         detachServiceCallback()
         serviceHandler.removeCallbacks(notificationUpdater)
         super.onDestroy()
@@ -660,12 +885,31 @@ class UvcStreamingService : Service() {
 
     private fun startHttpServer(port: Int) {
         log("Starting HTTP server on port $port")
-        server = MjpegServer(port)
+        server = CameraHttpServer(port)
         try {
             server?.start()
         } catch (e: Exception) {
             log("HTTP Server Error: ${e.message}")
         }
+    }
+
+    private fun startRtspServer(port: Int) {
+        rtspPort = port
+        log("Starting RTSP server on port $port")
+        rtspServer = RtspServer(port).also { server ->
+            try {
+                server.start()
+            } catch (e: Exception) {
+                log("RTSP Server Error: ${e.message}")
+            }
+        }
+    }
+
+    fun updateRtspPort(port: Int) {
+        if (rtspPort == port) return
+        log("Restarting RTSP server on new port: $port")
+        rtspServer?.stop()
+        startRtspServer(port)
     }
 
     fun updateHttpPort(port: Int) {
@@ -826,7 +1070,7 @@ class UvcStreamingService : Service() {
 
     private fun stopForegroundIfRunning() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+            stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
             @Suppress("DEPRECATION")
             stopForeground(true)
@@ -861,7 +1105,14 @@ class UvcStreamingService : Service() {
         }.start()
     }
 
-    fun startStreaming(fd: Int, width: Int, height: Int, fps: Int, onComplete: (() -> Unit)? = null) {
+    fun startStreaming(
+        fd: Int,
+        width: Int,
+        height: Int,
+        fps: Int,
+        format: String = "MJPG",
+        onComplete: (() -> Unit)? = null
+    ) {
         Thread {
             val session = sessionsByFd[fd] ?: return@Thread
             val shouldStart = synchronized(session.stateLock) {
@@ -879,7 +1130,7 @@ class UvcStreamingService : Service() {
 
             onSessionsChangedListener?.invoke()
             updateStatsAndNotificationAsync()
-            val (activeSession, started) = startStreamingWithRecovery(session, width, height, fps)
+            val (activeSession, started) = startStreamingWithRecovery(session, width, height, fps, format)
             synchronized(activeSession.stateLock) {
                 if (activeSession.state == SessionState.STARTING) {
                     activeSession.state = if (started) SessionState.STREAMING else SessionState.IDLE
@@ -901,21 +1152,76 @@ class UvcStreamingService : Service() {
         initialSession: CameraSession,
         width: Int,
         height: Int,
-        fps: Int
+        fps: Int,
+        format: String
     ): Pair<CameraSession, Boolean> {
         var activeSession = initialSession
         repeat(MAX_START_ATTEMPTS) { attempt ->
             waitForDeviceSettle(activeSession)
-            log("Cam ${activeSession.index} start requested: ${width}x$height@$fps, attempt=${attempt + 1}/$MAX_START_ATTEMPTS")
-            val started = startUVC(activeSession.fd, activeSession.buffer, width, height, fps)
-            if (started && activeSession.frameHub.awaitNextFrame(-1, FIRST_FRAME_TIMEOUT_MS) != null) {
+            log("Cam ${activeSession.index} start requested: $format ${width}x$height@$fps, attempt=${attempt + 1}/$MAX_START_ATTEMPTS")
+            if (!prepareUvcTransport(activeSession, format, width, height, fps)) return activeSession to false
+            val started = startUVC(activeSession.fd, activeSession.buffer, width, height, fps, format)
+            val firstFrameReceived = if (format == "MJPG") {
+                activeSession.frameHub.awaitNextFrame(-1, FIRST_FRAME_TIMEOUT_MS) != null
+            } else {
+                waitForEncodedUvcFrame(activeSession)
+            }
+            if (started && firstFrameReceived) {
                 return activeSession to true
             }
             if (started) stopUVC(activeSession.fd)
+            stopUvcTransport(activeSession)
             if (attempt == MAX_START_ATTEMPTS - 1) return activeSession to false
             activeSession = recoverSessionForStreaming(activeSession) ?: return activeSession to false
         }
         return activeSession to false
+    }
+
+    private fun prepareUvcTransport(
+        session: CameraSession,
+        format: String,
+        width: Int,
+        height: Int,
+        fps: Int
+    ): Boolean {
+        stopUvcTransport(session)
+        session.streamFormat = format
+        if (format != "MJPG") session.isPreviewEnabled = false
+        session.encodedVideoHub.reset()
+        session.actualVideoCodec = null
+        session.actualEncoding = when (format) {
+            "H264" -> {
+                session.actualVideoCodec = BuiltInVideoCodec.H264
+                "USB Camera H.264 RTSP"
+            }
+
+            "HEVC" -> {
+                session.actualVideoCodec = BuiltInVideoCodec.HEVC
+                "USB Camera HEVC RTSP"
+            }
+
+            "YUYV", "NV12" -> {
+                val codec = preferredUvcEncodeCodec(width, height, fps) ?: return false
+                val encoder = UvcRawEncoder(session, width, height, fps, codec)
+                if (!encoder.start()) return false
+                session.rawEncoder = encoder
+                session.actualVideoCodec = codec
+                "USB Camera $format -> ${codec.label} RTSP"
+            }
+
+            else -> "MJPEG HTTP"
+        }
+        return true
+    }
+
+    private fun stopUvcTransport(session: CameraSession) {
+        session.rawEncoder?.stop()
+        session.rawEncoder = null
+        session.rawFrameQueue.clear()
+    }
+
+    private fun waitForEncodedUvcFrame(session: CameraSession): Boolean {
+        return session.encodedVideoHub.awaitNextAccessUnit(-1, FIRST_FRAME_TIMEOUT_MS) != null
     }
 
     private fun waitForDeviceSettle(session: CameraSession) {
@@ -942,6 +1248,7 @@ class UvcStreamingService : Service() {
             }
             onSessionsChangedListener?.invoke()
             stopUVC(fd)
+            stopUvcTransport(session)
             synchronized(session.stateLock) {
                 if (session.state == SessionState.STOPPING) session.state = SessionState.IDLE
             }
@@ -987,7 +1294,7 @@ class UvcStreamingService : Service() {
         sessionsByFd[fd] = session
         sessionsByIndex[index] = session
         updateStatsAndNotificationAsync()
-        log("UVC Cam $index ready: ${device.productName}. URL: /uvc/camera/$index.mjpg")
+        log("USB Camera $index ready: ${device.productName}.")
         onSessionCreatedListener?.invoke(session)
         onSessionsChangedListener?.invoke()
         return session
@@ -996,7 +1303,7 @@ class UvcStreamingService : Service() {
     private fun recoverSessionForStreaming(session: CameraSession): CameraSession? {
         log("Cam ${session.index} start failed, rebuilding native session for ${session.device.deviceName}")
         releaseSession(session, releaseIndex = false, notify = false)
-        val reopenedConnection = (getSystemService(Context.USB_SERVICE) as UsbManager).openDevice(session.device)
+        val reopenedConnection = (getSystemService(USB_SERVICE) as UsbManager).openDevice(session.device)
         if (reopenedConnection == null) {
             releaseCameraIndex(session.index)
             return null
@@ -1019,6 +1326,7 @@ class UvcStreamingService : Service() {
     private fun releaseSession(session: CameraSession, releaseIndex: Boolean, notify: Boolean) {
         log("Cam ${session.index} releasing: state=${session.state}, fd=${session.fd}, device=${session.device.deviceName}")
         releaseUVC(session.fd)
+        stopUvcTransport(session)
         sessionsByFd.remove(session.fd)
         if (sessionsByIndex[session.index]?.fd == session.fd) sessionsByIndex.remove(session.index)
         if (releaseIndex) releaseCameraIndex(session.index)
@@ -1029,7 +1337,7 @@ class UvcStreamingService : Service() {
     }
 
     @Suppress("unused")
-    fun onFrameReady(fd: Int, size: Int) {
+    fun onFrameReady(fd: Int, size: Int, format: String, width: Int, height: Int) {
         val session = sessionsByFd[fd] ?: return
         if (size <= 0 || size > session.buffer.capacity()) return
         val data = ByteArray(size)
@@ -1040,9 +1348,33 @@ class UvcStreamingService : Service() {
         } finally {
             unlockBuffer(fd)
         }
-        session.frameCount.incrementAndGet()
-        session.frameHub.publish(data)
-        onUvcFrameUpdateListener?.invoke(fd, data)
+        when (format) {
+            "MJPG" -> {
+                session.frameCount.incrementAndGet()
+                session.frameHub.publish(data)
+                onUvcFrameUpdateListener?.invoke(fd, data)
+            }
+
+            "H264", "HEVC" -> {
+                val codec = if (format == "HEVC") BuiltInVideoCodec.HEVC else BuiltInVideoCodec.H264
+                val accessUnit = session.encodedVideoHub.prepareAccessUnit(codec, data, false) ?: return
+                session.encodedVideoHub.publishAccessUnit(
+                    codec,
+                    accessUnit.bytes,
+                    SystemClock.elapsedRealtimeNanos() / 1000L,
+                    accessUnit.isKeyFrame,
+                    width,
+                    height
+                )
+                session.frameCount.incrementAndGet()
+            }
+
+            "YUYV", "NV12" -> {
+                val frame = UvcRawFrame(data, format, width, height, SystemClock.elapsedRealtimeNanos() / 1000L)
+                session.rawFrameQueue.poll()
+                session.rawFrameQueue.offer(frame)
+            }
+        }
     }
 
     private fun allocateCameraIndex(): Int {
@@ -1165,19 +1497,19 @@ class UvcStreamingService : Service() {
 
     fun persistBuiltInSettings(key: String) {
         val settings = builtInSessions[key]?.settings ?: return
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putInt(builtInSettingKey(key, "width"), settings.width)
-            .putInt(builtInSettingKey(key, "height"), settings.height)
-            .putInt(builtInSettingKey(key, "fps"), settings.fps)
-            .putInt(builtInSettingKey(key, "fps_range_lower"), settings.fpsRangeLower)
-            .putInt(builtInSettingKey(key, "fps_range_upper"), settings.fpsRangeUpper)
-            .putString(builtInSettingKey(key, "encode_mode"), settings.encodeMode.name)
-            .putFloat(builtInSettingKey(key, "focus_distance"), settings.focusDistance)
-            .putInt(builtInSettingKey(key, "exposure_compensation"), settings.exposureCompensation)
-            .putBoolean(builtInSettingKey(key, "awb_enabled"), settings.awbEnabled)
-            .putFloat(builtInSettingKey(key, "zoom_ratio"), settings.zoomRatio)
-            .putBoolean(builtInSettingKey(key, "torch_enabled"), settings.torchEnabled)
-            .apply()
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit {
+            putInt(builtInSettingKey(key, "width"), settings.width)
+            putInt(builtInSettingKey(key, "height"), settings.height)
+            putInt(builtInSettingKey(key, "fps"), settings.fps)
+            putInt(builtInSettingKey(key, "fps_range_lower"), settings.fpsRangeLower)
+            putInt(builtInSettingKey(key, "fps_range_upper"), settings.fpsRangeUpper)
+            putString(builtInSettingKey(key, "encode_mode"), settings.encodeMode.name)
+            putFloat(builtInSettingKey(key, "focus_distance"), settings.focusDistance)
+            putInt(builtInSettingKey(key, "exposure_compensation"), settings.exposureCompensation)
+            putBoolean(builtInSettingKey(key, "awb_enabled"), settings.awbEnabled)
+            putFloat(builtInSettingKey(key, "zoom_ratio"), settings.zoomRatio)
+            putBoolean(builtInSettingKey(key, "torch_enabled"), settings.torchEnabled)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -1296,10 +1628,22 @@ class UvcStreamingService : Service() {
                                 session.encodedVideoHub.prepareAccessUnit(activeVideoCodec, bytes, isKeyFrame)
                             val muxer = session.tsMuxer
                             if (accessUnit != null && muxer != null) {
+                                val outputWidth =
+                                    session.actualOutputWidth.takeIf { it > 0 } ?: profile.size.width
+                                val outputHeight =
+                                    session.actualOutputHeight.takeIf { it > 0 } ?: profile.size.height
                                 session.updateActualOutputStats(
                                     ptsUs = info.presentationTimeUs,
-                                    width = session.actualOutputWidth.takeIf { it > 0 } ?: profile.size.width,
-                                    height = session.actualOutputHeight.takeIf { it > 0 } ?: profile.size.height
+                                    width = outputWidth,
+                                    height = outputHeight
+                                )
+                                session.encodedVideoHub.publishAccessUnit(
+                                    codec = activeVideoCodec,
+                                    bytes = accessUnit.bytes,
+                                    ptsUs = info.presentationTimeUs,
+                                    isKeyFrame = accessUnit.isKeyFrame,
+                                    width = outputWidth,
+                                    height = outputHeight
                                 )
                                 val muxed = muxer.mux(
                                     sample = accessUnit.bytes,
@@ -1811,6 +2155,18 @@ class UvcStreamingService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun selectYuvColorFormat(codec: BuiltInVideoCodec): Int? {
+        val preferred = listOf(
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar,
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
+        )
+        return encoderCapabilities(codec)?.colorFormats?.let { formats ->
+            preferred.firstOrNull { it in formats }
+        }
+    }
+
     private fun isHardwareEncoder(info: MediaCodecInfo): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return !info.isSoftwareOnly && !info.isAlias
         val name = info.name.lowercase()
@@ -1821,6 +2177,19 @@ class UvcStreamingService : Service() {
         val pixelsPerSecond = profile.size.width.toLong() * profile.size.height * profile.fps.coerceAtLeast(30)
         val divisor = if (codec == BuiltInVideoCodec.H264) 4 else 6
         return max(3_000_000L, pixelsPerSecond / divisor).coerceAtMost(48_000_000L).toInt()
+    }
+
+    private fun recommendedUvcVideoBitRate(width: Int, height: Int, fps: Int, codec: BuiltInVideoCodec): Int {
+        val pixelsPerSecond = width.toLong() * height * fps.coerceAtLeast(30)
+        val divisor = if (codec == BuiltInVideoCodec.H264) 4 else 6
+        return max(3_000_000L, pixelsPerSecond / divisor).coerceAtMost(48_000_000L).toInt()
+    }
+
+    private fun preferredUvcEncodeCodec(width: Int, height: Int, fps: Int): BuiltInVideoCodec? {
+        return listOf(BuiltInVideoCodec.HEVC, BuiltInVideoCodec.H264)
+            .firstOrNull { codec ->
+                encoderSupportsProfile(codec, Size(width, height), fps) && selectYuvColorFormat(codec) != null
+            }
     }
 
     private fun sizeKey(size: Size): String = "${size.width}x${size.height}"
@@ -1895,7 +2264,7 @@ class UvcStreamingService : Service() {
     }
 
     private fun restoreBuiltInSettings(session: BuiltInCameraSession) {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!prefs.contains(builtInSettingKey(session.key, "width"))) return
         val mode = prefs.getString(builtInSettingKey(session.key, "encode_mode"), null)
             ?.let { runCatching { BuiltInEncodeMode.valueOf(it) }.getOrNull() }
@@ -1953,7 +2322,574 @@ class UvcStreamingService : Service() {
     private fun builtInSettingKey(cameraKey: String, setting: String): String =
         "$BUILT_IN_SETTINGS_PREFIX${cameraKey}_$setting"
 
-    private inner class MjpegServer(port: Int) : NanoHTTPD(port) {
+    private data class RtspRequest(
+        val method: String,
+        val uri: String,
+        val headers: Map<String, String>
+    )
+
+    private class RtpPayload(
+        val bytes: ByteArray,
+        val marker: Boolean
+    )
+
+    private class RtspSource(
+        val displayName: String,
+        val hub: EncodedVideoHub,
+        val codec: BuiltInVideoCodec?,
+        val width: Int,
+        val height: Int,
+        val isStreaming: Boolean
+    )
+
+    private inner class RtspClientSession(
+        val id: String,
+        val streamKey: String,
+        val controlSocket: Socket,
+        val clientAddress: java.net.InetAddress,
+        val clientRtpPort: Int?,
+        val rtpSocket: DatagramSocket?,
+        val rtcpSocket: DatagramSocket?,
+        val tcpOutput: OutputStream?,
+        val tcpChannel: Int,
+        val ssrc: Int
+    ) {
+        @Volatile
+        var active = true
+        var sequenceNumber: Int = (SystemClock.elapsedRealtimeNanos() and 0xFFFF).toInt()
+        var lastAccessUnitId: Long = rtspSource(streamKey)?.hub?.initialAccessUnitCursor() ?: -1L
+        var senderThread: Thread? = null
+
+        fun close() {
+            active = false
+            rtpSocket?.close()
+            rtcpSocket?.close()
+            senderThread?.interrupt()
+        }
+    }
+
+    private inner class RtspServer(private val port: Int) {
+        @Volatile
+        private var running = false
+        private var serverSocket: ServerSocket? = null
+        private val clientSockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+        private val clientSessions = ConcurrentHashMap<String, RtspClientSession>()
+
+        fun start() {
+            if (running) return
+            running = true
+            serverSocket = ServerSocket(port).also { socket ->
+                Thread({ acceptLoop(socket) }, "rtsp-accept").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+
+        fun stop() {
+            running = false
+            runCatching { serverSocket?.close() }
+            clientSessions.values.forEach { it.close() }
+            clientSessions.clear()
+            clientSockets.forEach { runCatching { it.close() } }
+            clientSockets.clear()
+        }
+
+        private fun acceptLoop(socket: ServerSocket) {
+            while (running) {
+                try {
+                    val client = socket.accept()
+                    client.soTimeout = 30_000
+                    clientSockets += client
+                    Thread({ handleClient(client) }, "rtsp-client").apply {
+                        isDaemon = true
+                        start()
+                    }
+                } catch (_: SocketException) {
+                    if (running) log("RTSP accept socket closed unexpectedly")
+                } catch (e: Exception) {
+                    if (running) log("RTSP accept failed: ${e.message}")
+                }
+            }
+        }
+
+        private fun handleClient(socket: Socket) {
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val output = socket.getOutputStream()
+            try {
+                while (running && !socket.isClosed) {
+                    val request = readRtspRequest(reader) ?: break
+                    val cSeq = request.headers["cseq"] ?: "1"
+                    when (request.method.uppercase(Locale.US)) {
+                        "OPTIONS" -> respond(
+                            output,
+                            cSeq,
+                            extraHeaders = listOf("Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN")
+                        )
+
+                        "DESCRIBE" -> handleDescribe(output, cSeq, request)
+                        "SETUP" -> handleSetup(output, cSeq, request, socket)
+                        "PLAY" -> handlePlay(output, cSeq, request)
+                        "TEARDOWN" -> {
+                            request.sessionId()?.let { clientSessions.remove(it)?.close() }
+                            respond(output, cSeq)
+                            break
+                        }
+
+                        else -> respond(output, cSeq, status = "405 Method Not Allowed")
+                    }
+                }
+            } catch (_: SocketTimeoutException) {
+            } catch (e: Exception) {
+                if (running) log("RTSP client failed: ${e.message}")
+            } finally {
+                clientSessions.values
+                    .filter { it.controlSocket == socket }
+                    .forEach { session -> clientSessions.remove(session.id)?.close() }
+                clientSockets -= socket
+                runCatching { socket.close() }
+            }
+        }
+
+        private fun readRtspRequest(reader: BufferedReader): RtspRequest? {
+            val requestLine = reader.readLine() ?: return null
+            if (requestLine.isBlank()) return null
+            val parts = requestLine.split(' ', limit = 3)
+            if (parts.size < 2) return null
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val line = reader.readLine() ?: return null
+                if (line.isBlank()) break
+                val separator = line.indexOf(':')
+                if (separator > 0) {
+                    headers[line.substring(0, separator).trim().lowercase(Locale.US)] =
+                        line.substring(separator + 1).trim()
+                }
+            }
+            return RtspRequest(parts[0], parts[1], headers)
+        }
+
+        private fun handleDescribe(output: OutputStream, cSeq: String, request: RtspRequest) {
+            val streamRef = streamRefFromRtspUri(request.uri) ?: return respond(output, cSeq, "404 Not Found")
+            val source = rtspSource(streamRef) ?: return respond(output, cSeq, "404 Not Found")
+            if (!source.isStreaming) return respond(output, cSeq, "409 Conflict")
+            val codec = source.codec ?: return respond(output, cSeq, "409 Conflict")
+            if (codec == BuiltInVideoCodec.AV1) return respond(output, cSeq, "415 Unsupported Media Type")
+            val baseUrl = rtspBaseUrl(request.uri, streamRef)
+            val sdp = buildSdp(source, codec)
+            respond(
+                output,
+                cSeq,
+                extraHeaders = listOf(
+                    "Content-Type: application/sdp",
+                    "Content-Base: $baseUrl/"
+                ),
+                body = sdp
+            )
+        }
+
+        private fun handleSetup(output: OutputStream, cSeq: String, request: RtspRequest, socket: Socket) {
+            val streamRef = streamRefFromRtspUri(request.uri) ?: return respond(output, cSeq, "404 Not Found")
+            val source = rtspSource(streamRef) ?: return respond(output, cSeq, "404 Not Found")
+            if (!source.isStreaming) return respond(output, cSeq, "409 Conflict")
+            val codec = source.codec ?: return respond(output, cSeq, "409 Conflict")
+            if (codec == BuiltInVideoCodec.AV1) return respond(output, cSeq, "415 Unsupported Media Type")
+            val transportHeader = request.headers["transport"]
+            val clientPorts = parseClientPorts(transportHeader)
+            val tcpChannels = parseInterleavedChannels(transportHeader)
+            if (clientPorts == null && tcpChannels == null) {
+                return respond(output, cSeq, "461 Unsupported Transport")
+            }
+            val rtpSocket = if (clientPorts != null) DatagramSocket() else null
+            val rtcpSocket = if (clientPorts != null) DatagramSocket() else null
+            val sessionId = UUID.randomUUID().toString().replace("-", "")
+            val rtspSession = RtspClientSession(
+                id = sessionId,
+                streamKey = streamRef,
+                controlSocket = socket,
+                clientAddress = socket.inetAddress,
+                clientRtpPort = clientPorts?.first,
+                rtpSocket = rtpSocket,
+                rtcpSocket = rtcpSocket,
+                tcpOutput = if (tcpChannels != null) output else null,
+                tcpChannel = tcpChannels?.first ?: 0,
+                ssrc = sessionId.hashCode()
+            )
+            clientSessions[sessionId] = rtspSession
+            val ssrcHex = Integer.toHexString(rtspSession.ssrc).uppercase(Locale.US)
+            val transport = if (tcpChannels != null) {
+                "RTP/AVP/TCP;unicast;interleaved=${tcpChannels.first}-${tcpChannels.second};ssrc=$ssrcHex"
+            } else {
+                "RTP/AVP;unicast;client_port=${clientPorts!!.first}-${clientPorts.second};" +
+                        "server_port=${rtpSocket!!.localPort}-${rtcpSocket!!.localPort};ssrc=$ssrcHex"
+            }
+            respond(output, cSeq, extraHeaders = listOf("Transport: $transport", "Session: $sessionId"))
+        }
+
+        private fun handlePlay(output: OutputStream, cSeq: String, request: RtspRequest) {
+            val sessionId = request.sessionId() ?: return respond(output, cSeq, "454 Session Not Found")
+            val session = clientSessions[sessionId] ?: return respond(output, cSeq, "454 Session Not Found")
+            startRtpSender(session)
+            respond(output, cSeq, extraHeaders = listOf("Session: $sessionId"))
+        }
+
+        private fun startRtpSender(session: RtspClientSession) {
+            if (session.senderThread?.isAlive == true) return
+            session.senderThread = Thread({
+                while (session.active && running) {
+                    val source = rtspSource(session.streamKey)
+                    if (source?.isStreaming != true) break
+                    val accessUnit =
+                        source.hub.awaitNextAccessUnit(session.lastAccessUnitId, 1000) ?: continue
+                    session.lastAccessUnitId = accessUnit.id
+                    val payloads = packetizeRtp(accessUnit)
+                    payloads.forEach { payload ->
+                        val packet = buildRtpPacket(
+                            payload = payload.bytes,
+                            marker = payload.marker,
+                            sequenceNumber = session.sequenceNumber,
+                            timestamp = accessUnit.ptsUs * RTP_CLOCK_RATE / 1_000_000L,
+                            ssrc = session.ssrc
+                        )
+                        session.sequenceNumber = (session.sequenceNumber + 1) and 0xFFFF
+                        sendRtpPacket(session, packet)
+                        totalSentBytes.addAndGet(packet.size.toLong())
+                    }
+                }
+                session.close()
+                clientSessions.remove(session.id)
+            }, "rtsp-rtp-${session.streamKey}").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        private fun respond(
+            output: OutputStream,
+            cSeq: String,
+            status: String = "200 OK",
+            extraHeaders: List<String> = emptyList(),
+            body: String = ""
+        ) {
+            val bodyBytes = body.toByteArray(Charsets.UTF_8)
+            val response = buildString {
+                append("RTSP/1.0 $status\r\n")
+                append("CSeq: $cSeq\r\n")
+                append("Server: Android Camera\r\n")
+                extraHeaders.forEach { append(it).append("\r\n") }
+                append("Content-Length: ${bodyBytes.size}\r\n")
+                append("\r\n")
+            }.toByteArray(Charsets.UTF_8)
+            synchronized(output) {
+                output.write(response)
+                if (bodyBytes.isNotEmpty()) output.write(bodyBytes)
+                output.flush()
+            }
+        }
+
+        private fun RtspRequest.sessionId(): String? = headers["session"]?.substringBefore(';')?.trim()
+    }
+
+    private fun streamRefFromRtspUri(uri: String): String? {
+        val path = uri.substringAfter("://", uri).substringAfter('/', missingDelimiterValue = "")
+        return path.substringBefore('?')
+            .substringBefore("/trackID=")
+            .trimEnd('/')
+            .takeIf { it.startsWith("builtin/") || it.startsWith("uvc/camera/") }
+    }
+
+    private fun rtspBaseUrl(uri: String, streamRef: String): String {
+        val prefix = uri.substringBefore("/$streamRef", missingDelimiterValue = "")
+        return if (prefix.startsWith("rtsp://")) "$prefix/$streamRef" else "rtsp://0.0.0.0:$rtspPort/$streamRef"
+    }
+
+    private fun rtspSource(streamRef: String): RtspSource? {
+        if (streamRef.startsWith("builtin/")) {
+            val key = streamRef.removePrefix("builtin/")
+            val session = builtInSessions[key] ?: return null
+            val profile = session.actualProfile ?: session.selectedOrFallbackProfile()
+            return RtspSource(
+                displayName = session.displayName,
+                hub = session.encodedVideoHub,
+                codec = profile?.videoCodec,
+                width = session.actualOutputWidth.takeIf { it > 0 } ?: profile?.size?.width ?: session.settings.width,
+                height = session.actualOutputHeight.takeIf { it > 0 } ?: profile?.size?.height
+                ?: session.settings.height,
+                isStreaming = session.isStreaming
+            )
+        }
+        val index = streamRef.removePrefix("uvc/camera/").toIntOrNull() ?: return null
+        val session = sessionsByIndex[index] ?: return null
+        val size = displayResolutionFromFormat(session.supportedFormats, session.selectedResPos)
+        return RtspSource(
+            displayName = "USB Camera $index",
+            hub = session.encodedVideoHub,
+            codec = session.actualVideoCodec,
+            width = size?.first ?: 0,
+            height = size?.second ?: 0,
+            isStreaming = session.isStreaming && session.actualVideoCodec != null
+        )
+    }
+
+    private fun displayResolutionFromFormat(formatString: String, selectedIndex: Int): Pair<Int, Int>? {
+        val entry = formatString.split(";").filter { it.isNotBlank() }.getOrNull(selectedIndex) ?: return null
+        val resolution = entry.substringBefore(':').substringAfter('|')
+        val parts = resolution.split('x')
+        val width = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val height = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return width to height
+    }
+
+    private fun parseClientPorts(transport: String?): Pair<Int, Int>? {
+        if (transport == null || !transport.contains("RTP/AVP", ignoreCase = true)) return null
+        if (transport.contains("interleaved", ignoreCase = true)) return null
+        val ports = Regex("""client_port=(\d+)(?:-(\d+))?""", RegexOption.IGNORE_CASE)
+            .find(transport)
+            ?: return null
+        val rtpPort = ports.groupValues[1].toIntOrNull() ?: return null
+        val rtcpPort = ports.groupValues.getOrNull(2)?.toIntOrNull() ?: (rtpPort + 1)
+        return if (rtpPort in 1..65535 && rtcpPort in 1..65535) rtpPort to rtcpPort else null
+    }
+
+    private fun parseInterleavedChannels(transport: String?): Pair<Int, Int>? {
+        if (transport == null || !transport.contains("RTP/AVP/TCP", ignoreCase = true)) return null
+        val channels = Regex("""interleaved=(\d+)(?:-(\d+))?""", RegexOption.IGNORE_CASE)
+            .find(transport)
+        val rtpChannel = channels?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val rtcpChannel = channels?.groupValues?.getOrNull(2)?.toIntOrNull() ?: (rtpChannel + 1)
+        return if (rtpChannel in 0..255 && rtcpChannel in 0..255) rtpChannel to rtcpChannel else null
+    }
+
+    private fun sendRtpPacket(session: RtspClientSession, packet: ByteArray) {
+        val tcpOutput = session.tcpOutput
+        if (tcpOutput != null) {
+            synchronized(tcpOutput) {
+                tcpOutput.write('$'.code)
+                tcpOutput.write(session.tcpChannel)
+                tcpOutput.write(packet.size ushr 8 and 0xFF)
+                tcpOutput.write(packet.size and 0xFF)
+                tcpOutput.write(packet)
+                tcpOutput.flush()
+            }
+            return
+        }
+        val socket = session.rtpSocket ?: return
+        val port = session.clientRtpPort ?: return
+        socket.send(DatagramPacket(packet, packet.size, session.clientAddress, port))
+    }
+
+    private fun buildSdp(source: RtspSource, codec: BuiltInVideoCodec): String {
+        val codecLine = when (codec) {
+            BuiltInVideoCodec.H264 -> "a=rtpmap:$RTP_PAYLOAD_TYPE H264/$RTP_CLOCK_RATE"
+            BuiltInVideoCodec.HEVC -> "a=rtpmap:$RTP_PAYLOAD_TYPE H265/$RTP_CLOCK_RATE"
+            BuiltInVideoCodec.AV1 -> "a=rtpmap:$RTP_PAYLOAD_TYPE AV1/$RTP_CLOCK_RATE"
+        }
+        val fmtp = buildSdpFmtp(codec, source.hub.parameterSets())
+        return buildString {
+            append("v=0\r\n")
+            append("o=- 0 0 IN IP4 0.0.0.0\r\n")
+            append("s=Android Camera ${source.displayName}\r\n")
+            append("t=0 0\r\n")
+            append("a=control:*\r\n")
+            append("a=range:npt=0-\r\n")
+            append("a=framesize:$RTP_PAYLOAD_TYPE ${source.width}-${source.height}\r\n")
+            append("m=video 0 RTP/AVP $RTP_PAYLOAD_TYPE\r\n")
+            append("$codecLine\r\n")
+            if (fmtp != null) append(fmtp).append("\r\n")
+            append("a=control:trackID=0\r\n")
+        }
+    }
+
+    private fun buildSdpFmtp(codec: BuiltInVideoCodec, parameterSets: ByteArray): String? {
+        val nalus = splitAnnexBNalus(parameterSets)
+        return when (codec) {
+            BuiltInVideoCodec.H264 -> {
+                val sps = nalus.firstOrNull { h264NaluType(it) == 7 } ?: return null
+                val pps = nalus.firstOrNull { h264NaluType(it) == 8 } ?: return null
+                "a=fmtp:$RTP_PAYLOAD_TYPE packetization-mode=1;sprop-parameter-sets=${
+                    base64NoWrap(sps)
+                },${base64NoWrap(pps)}"
+            }
+
+            BuiltInVideoCodec.HEVC -> {
+                val vps = nalus.firstOrNull { hevcNaluType(it) == 32 } ?: return null
+                val sps = nalus.firstOrNull { hevcNaluType(it) == 33 } ?: return null
+                val pps = nalus.firstOrNull { hevcNaluType(it) == 34 } ?: return null
+                "a=fmtp:$RTP_PAYLOAD_TYPE sprop-vps=${base64NoWrap(vps)};sprop-sps=${base64NoWrap(sps)};sprop-pps=${
+                    base64NoWrap(pps)
+                }"
+            }
+
+            BuiltInVideoCodec.AV1 -> null
+        }
+    }
+
+    private fun base64NoWrap(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    @Suppress("DEPRECATION")
+    private fun convertRawFrameToEncoderYuv(frame: UvcRawFrame, colorFormat: Int): ByteArray {
+        return when (frame.format) {
+            "NV12" -> if (colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar) {
+                frame.bytes
+            } else {
+                nv12ToI420(frame.bytes, frame.width, frame.height)
+            }
+
+            "YUYV" -> if (colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar) {
+                yuyvToNv12(frame.bytes, frame.width, frame.height)
+            } else {
+                yuyvToI420(frame.bytes, frame.width, frame.height)
+            }
+
+            else -> ByteArray(0)
+        }
+    }
+
+    private fun yuyvToI420(input: ByteArray, width: Int, height: Int): ByteArray {
+        val frameSize = width * height
+        val output = ByteArray(frameSize + frameSize / 2)
+        var yIndex = 0
+        var uIndex = frameSize
+        var vIndex = frameSize + frameSize / 4
+        for (row in 0 until height) {
+            var source = row * width * 2
+            repeat(width / 2) {
+                val y0 = input.getOrElse(source) { 0 }
+                val u = input.getOrElse(source + 1) { 0 }
+                val y1 = input.getOrElse(source + 2) { 0 }
+                val v = input.getOrElse(source + 3) { 0 }
+                output[yIndex++] = y0
+                output[yIndex++] = y1
+                if (row % 2 == 0) {
+                    output[uIndex++] = u
+                    output[vIndex++] = v
+                }
+                source += 4
+            }
+        }
+        return output
+    }
+
+    private fun yuyvToNv12(input: ByteArray, width: Int, height: Int): ByteArray {
+        val frameSize = width * height
+        val output = ByteArray(frameSize + frameSize / 2)
+        var yIndex = 0
+        var uvIndex = frameSize
+        for (row in 0 until height) {
+            var source = row * width * 2
+            repeat(width / 2) {
+                val y0 = input.getOrElse(source) { 0 }
+                val u = input.getOrElse(source + 1) { 0 }
+                val y1 = input.getOrElse(source + 2) { 0 }
+                val v = input.getOrElse(source + 3) { 0 }
+                output[yIndex++] = y0
+                output[yIndex++] = y1
+                if (row % 2 == 0) {
+                    output[uvIndex++] = u
+                    output[uvIndex++] = v
+                }
+                source += 4
+            }
+        }
+        return output
+    }
+
+    private fun nv12ToI420(input: ByteArray, width: Int, height: Int): ByteArray {
+        val frameSize = width * height
+        val output = ByteArray(frameSize + frameSize / 2)
+        System.arraycopy(input, 0, output, 0, min(frameSize, input.size))
+        var uIndex = frameSize
+        var vIndex = frameSize + frameSize / 4
+        var source = frameSize
+        while (source + 1 < input.size && vIndex < output.size) {
+            output[uIndex++] = input[source]
+            output[vIndex++] = input[source + 1]
+            source += 2
+        }
+        return output
+    }
+
+    private fun packetizeRtp(accessUnit: EncodedAccessUnitSnapshot): List<RtpPayload> {
+        val nalus = splitAnnexBNalus(accessUnit.bytes).filter { it.isNotEmpty() }
+        return when (accessUnit.codec) {
+            BuiltInVideoCodec.H264 -> packetizeH264(nalus)
+            BuiltInVideoCodec.HEVC -> packetizeHevc(nalus)
+            BuiltInVideoCodec.AV1 -> emptyList()
+        }
+    }
+
+    private fun packetizeH264(nalus: List<ByteArray>): List<RtpPayload> {
+        val payloads = mutableListOf<RtpPayload>()
+        nalus.forEachIndexed { naluIndex, nalu ->
+            val isLastNalu = naluIndex == nalus.lastIndex
+            if (nalu.size <= RTP_MTU_BYTES) {
+                payloads += RtpPayload(nalu, isLastNalu)
+                return@forEachIndexed
+            }
+            var offset = 1
+            val fragmentSize = RTP_MTU_BYTES - 2
+            while (offset < nalu.size) {
+                val size = min(fragmentSize, nalu.size - offset)
+                val isStart = offset == 1
+                val isEnd = offset + size >= nalu.size
+                val payload = ByteArray(size + 2)
+                payload[0] = ((nalu[0].toInt() and 0xE0) or 28).toByte()
+                payload[1] =
+                    ((if (isStart) 0x80 else 0) or (if (isEnd) 0x40 else 0) or (nalu[0].toInt() and 0x1F)).toByte()
+                System.arraycopy(nalu, offset, payload, 2, size)
+                payloads += RtpPayload(payload, isLastNalu && isEnd)
+                offset += size
+            }
+        }
+        return payloads
+    }
+
+    private fun packetizeHevc(nalus: List<ByteArray>): List<RtpPayload> {
+        val payloads = mutableListOf<RtpPayload>()
+        nalus.forEachIndexed { naluIndex, nalu ->
+            if (nalu.size < 3) return@forEachIndexed
+            val isLastNalu = naluIndex == nalus.lastIndex
+            if (nalu.size <= RTP_MTU_BYTES) {
+                payloads += RtpPayload(nalu, isLastNalu)
+                return@forEachIndexed
+            }
+            val naluType = hevcNaluType(nalu)
+            var offset = 2
+            val fragmentSize = RTP_MTU_BYTES - 3
+            while (offset < nalu.size) {
+                val size = min(fragmentSize, nalu.size - offset)
+                val isStart = offset == 2
+                val isEnd = offset + size >= nalu.size
+                val payload = ByteArray(size + 3)
+                payload[0] = ((nalu[0].toInt() and 0x81) or (49 shl 1)).toByte()
+                payload[1] = nalu[1]
+                payload[2] = ((if (isStart) 0x80 else 0) or (if (isEnd) 0x40 else 0) or naluType).toByte()
+                System.arraycopy(nalu, offset, payload, 3, size)
+                payloads += RtpPayload(payload, isLastNalu && isEnd)
+                offset += size
+            }
+        }
+        return payloads
+    }
+
+    private fun buildRtpPacket(
+        payload: ByteArray,
+        marker: Boolean,
+        sequenceNumber: Int,
+        timestamp: Long,
+        ssrc: Int
+    ): ByteArray {
+        val output = ByteArrayOutputStream(payload.size + 12)
+        output.write(0x80)
+        output.write((if (marker) 0x80 else 0) or RTP_PAYLOAD_TYPE)
+        writeUInt16(output, sequenceNumber and 0xFFFF)
+        writeUInt32(output, timestamp.toInt())
+        writeUInt32(output, ssrc)
+        output.write(payload)
+        return output.toByteArray()
+    }
+
+    private inner class CameraHttpServer(port: Int) : NanoHTTPD(port) {
         override fun serve(session: IHTTPSession): Response {
             val uri = session.uri.trimEnd('/').ifEmpty { "/" }
             return when {
@@ -1969,7 +2905,7 @@ class UvcStreamingService : Service() {
                     uri.substringAfter("/builtin/").removeSuffix(".ts")
                 )
 
-                else -> newFixedLengthResponse(Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "Not found")
+                else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
             }
         }
     }
@@ -1978,12 +2914,17 @@ class UvcStreamingService : Service() {
         val session = index?.let { sessionsByIndex[it] } ?: return NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.NOT_FOUND,
             NanoHTTPD.MIME_PLAINTEXT,
-            "UVC camera not found"
+            "USB camera not found"
         )
         if (!session.isStreaming) return NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.CONFLICT,
             NanoHTTPD.MIME_PLAINTEXT,
-            "UVC camera is not streaming"
+            "USB camera is not streaming"
+        )
+        if (session.streamFormat != "MJPG") return NanoHTTPD.newFixedLengthResponse(
+            NanoHTTPD.Response.Status.CONFLICT,
+            NanoHTTPD.MIME_PLAINTEXT,
+            "Current USB camera stream is not MJPEG"
         )
         return NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.OK,
@@ -2400,7 +3341,13 @@ class UvcStreamingService : Service() {
         val items = sessionsByIndex.keys().toList().sorted().joinToString("") { idx ->
             val session = sessionsByIndex[idx] ?: return@joinToString ""
             val status = if (session.isStreaming) "LIVE" else "IDLE"
-            "<div class='card'><h2>USB Camera $idx <span class='pill'>$status</span></h2><p>${session.device.productName ?: session.device.deviceName}</p><a href='/uvc/camera/$idx'>Preview</a> · <a href='/uvc/camera/$idx.mjpg'>MJPEG</a></div>"
+            val format = currentUvcDisplayFormat(session)
+            val links = if (format == "MJPG") {
+                "<a href='/uvc/camera/$idx'>Preview</a> · <a href='/uvc/camera/$idx.mjpg'>MJPEG</a>"
+            } else {
+                "RTSP: <code>rtsp://HOST:$rtspPort/uvc/camera/$idx</code>"
+            }
+            "<div class='card'><h2>USB Camera $idx <span class='pill'>$status</span></h2><p>${session.device.productName ?: session.device.deviceName} · $format</p>$links</div>"
         }.ifBlank { "<div class='card'>No USB camera sessions. Start a camera in the app.</div>" }
         return page("USB Cameras", items)
     }
@@ -2408,6 +3355,9 @@ class UvcStreamingService : Service() {
     private fun uvcPreviewPage(index: Int?): String {
         val session =
             index?.let { sessionsByIndex[it] } ?: return page("USB Camera", "<div class='card'>Camera not found.</div>")
+        if (currentUvcDisplayFormat(session) != "MJPG") {
+            return page("USB Camera $index", "<div class='card'>Current stream does not support MJPEG preview.</div>")
+        }
         val stream = "/uvc/camera/$index.mjpg"
         val preview = if (session.isStreaming) "<img src='$stream'>" else "<p>Stream is idle. Start it in the app.</p>"
         return page(
@@ -2422,9 +3372,11 @@ class UvcStreamingService : Service() {
             val profile = session.actualProfile ?: session.selectedOrFallbackProfile()
             val streamPath =
                 profile?.let { "/builtin/${session.key}.${it.streamExtension}" } ?: "/builtin/${session.key}.ts"
-            val displayWidth = session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width ?: session.settings.width
+            val displayWidth = session.actualOutputWidth.takeIf { it > 0 } ?: session.actualProfile?.size?.width
+            ?: session.settings.width
             val displayHeight =
-                session.actualOutputHeight.takeIf { it > 0 } ?: session.actualProfile?.size?.height ?: session.settings.height
+                session.actualOutputHeight.takeIf { it > 0 } ?: session.actualProfile?.size?.height
+                ?: session.settings.height
             "<div class='card'><h2>${builtInHttpName(session)} <span class='pill'>$status</span></h2><p>${displayWidth}x$displayHeight@${
                 builtInFpsLabel(
                     session
@@ -2439,6 +3391,15 @@ class UvcStreamingService : Service() {
         val codec = profile.videoCodec?.label ?: return session.actualEncoding
         val streamMode = if (profile.constrainedHighSpeed) "High Speed" else "Hardware"
         return "$streamMode HTTP MPEG-TS($codec) @ ${builtInFpsLabel(session)}fps"
+    }
+
+    private fun currentUvcDisplayFormat(session: CameraSession): String {
+        if (session.isStreaming) return session.streamFormat
+        val entry = session.supportedFormats.split(";")
+            .filter { it.isNotBlank() }
+            .getOrNull(session.selectedResPos)
+            ?: return "MJPG"
+        return entry.substringBefore(':').substringBefore('|')
     }
 
     private fun builtInFpsLabel(session: BuiltInCameraSession): String {
@@ -2467,7 +3428,7 @@ class UvcStreamingService : Service() {
     external fun attachServiceCallback()
     external fun detachServiceCallback()
     external fun getDeviceSupportedFormats(fd: Int): String
-    external fun startUVC(fd: Int, buffer: ByteBuffer, width: Int, height: Int, fps: Int): Boolean
+    external fun startUVC(fd: Int, buffer: ByteBuffer, width: Int, height: Int, fps: Int, format: String): Boolean
     external fun stopUVC(fd: Int)
     external fun releaseUVC(fd: Int)
 }

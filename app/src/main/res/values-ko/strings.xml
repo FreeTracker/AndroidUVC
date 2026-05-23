@@ -4,10 +4,11 @@
     <string name="bandwidth_title">대역폭</string>
     <string name="avg_fps_title">평균 FPS</string>
     <string name="server_ip_title">서버 IP</string>
-    <string name="streams_prefix">스트림: </string>
+    <string name="streams_prefix">스트림:</string>
     <string name="system_messages_title">시스템 메시지</string>
     <string name="preview_off_text">미리보기 꺼짐</string>
     <string name="web_url_label">웹 URL: http://%1$s:%2$d</string>
+    <string name="rtsp_url_label">RTSP URL: rtsp://%1$s:%2$d</string>
     <string name="select_camera">카메라 선택</string>
     <string name="refresh">새로고침</string>
     <string name="usb_status_not_connected">USB: 연결되지 않음</string>
@@ -23,7 +24,7 @@
     <string name="preview_label_id_only">카메라 %d</string>
     <string name="preview_disabled_hint">미리보기 비활성화됨\n(CPU 절약)</string>
     <string name="logs_header">로그:\n</string>
-    <string name="no_uvc_device">UVC 장치 없음</string>
+    <string name="no_uvc_device">USB 카메라 없음</string>
     <string name="bandwidth_label">%1$.1f Mbps</string>
     <string name="avg_fps_label">%1$.1f</string>
     <string name="none">없음</string>
@@ -33,9 +34,9 @@
     <string name="no_device_selected">장치가 선택되지 않았습니다.</string>
     <string name="camera_initializing_wait">카메라를 초기화하는 중입니다. 잠시만 기다려 주세요...</string>
     <string name="error_selection_incomplete">오류: 해상도 또는 FPS가 선택되지 않았습니다.</string>
-    
+
     <string name="perm_title">권한 필요</string>
-    <string name="perm_description">고품질 UVC 스트리밍 환경을 제공하기 위해 이 앱은 카메라, 마이크 및 USB 하드웨어에 대한 접근 권한이 필요합니다.</string>
+    <string name="perm_description">고품질 USB 카메라 스트리밍 환경을 제공하기 위해 이 앱은 카메라, 마이크 및 USB 하드웨어에 대한 접근 권한이 필요합니다.</string>
     <string name="grant_permissions">권한 허용</string>
     <string name="connected_cameras">연결된 카메라</string>
     <string name="active_streams">활성 스트림</string>
@@ -43,20 +44,21 @@
     <string name="bandwidth_metric">대역폭</string>
     <string name="open_cameras">카메라 목록 열기</string>
     <string name="home_status_overview">상태 개요</string>
-    <string name="control_deck">제어 패널</string>
-    <string name="drawer_description">네트워크 상태 확인, 카메라 전환, 스트림 설정 검토를 하나의 드로어에서 처리합니다.</string>
     <string name="connected_short">연결됨</string>
     <string name="live_short">라이브</string>
     <string name="home">홈</string>
+    <string name="settings">설정</string>
     <string name="connected_cameras_section">연결된 카메라</string>
-    <string name="no_uvc_cameras_detected">표시할 카메라가 없습니다. UVC 장치를 연결하거나 내장 카메라 필터를 끄세요.</string>
+    <string name="no_uvc_cameras_detected">표시할 카메라가 없습니다. USB 카메라를 연결하거나 내장 카메라 필터를 끄세요.</string>
     <string name="network_endpoint">네트워크 엔드포인트</string>
     <string name="network_endpoint_description">같은 네트워크의 브라우저나 클라이언트에 이 주소를 공유하세요.</string>
     <string name="http_port">HTTP 포트</string>
+    <string name="rtsp_port">RTSP 포트</string>
     <string name="apply">적용</string>
+    <string name="settings_saved">설정이 저장되었습니다</string>
     <string name="edit">수정</string>
     <string name="connection_deck">연결 상태</string>
-    <string name="start_all_streams">UVC 시작</string>
+    <string name="start_all_streams">USB 카메라 시작</string>
     <string name="stop_all_streams">전체 중지</string>
     <string name="no_camera_sessions_active">아직 활성 카메라 세션이 없습니다.</string>
     <string name="ready_short">준비됨</string>
@@ -87,6 +89,7 @@
     <string name="front_camera">전면 카메라</string>
     <string name="discovered_short">발견됨</string>
     <string name="http_stream_url">HTTP 스트림 URL</string>
+    <string name="rtsp_stream_url">RTSP 스트림 URL</string>
     <string name="usb_path">USB 경로</string>
     <string name="vendor_product">벤더/제품</string>
     <string name="fd_label">FD</string>
@@ -98,9 +101,10 @@
     <string name="permissions_ready">준비됨</string>
     <string name="runtime_permissions_needed">카메라, 마이크, 알림 및 플랫폼별 권한이 아직 필요합니다.</string>
     <string name="battery_optimization_needed">Android가 백그라운드 장시간 스트리밍 중 카메라 캡처를 중지하지 않도록 배터리 최적화에서 제외하세요.</string>
-    <string name="usb_permissions_needed">연결된 UVC 장치 중 최소 한 대는 아직 USB 권한이 필요합니다.</string>
+    <string name="usb_permissions_needed">연결된 USB 카메라 중 최소 한 대는 아직 USB 권한이 필요합니다.</string>
     <string name="usb_permission_requesting">시스템 USB 권한 대화상자가 완료되기를 기다리는 중입니다.</string>
     <string name="open_dashboard">대시보드 열기</string>
+    <string name="ignore_battery_optimization">배터리 최적화 제외</string>
     <string name="grant_usb_access">USB 접근 허용</string>
     <string name="ready_status">준비됨</string>
     <string name="usb_permission_dialog_title">USB 권한 필요</string>
@@ -111,9 +115,11 @@
     <string name="preview_not_available_for_high_speed">이 카메라 프로필은 로컬 미리보기를 지원하지 않습니다.</string>
     <string name="builtin_camera_single_stream_only">내장 카메라는 여러 스트림을 동시에 지원하지 않습니다. 실행 중인 내장 카메라를 먼저 중지하세요.</string>
     <string name="stop_stream_before_changing_settings">해상도나 FPS를 변경하기 전에 스트림을 먼저 중지하세요.</string>
-    <string name="builtin_custom_fps_warning">사전 설정이 아닌 주사율은 시작 실패 또는 카메라 하드웨어 손상을 일으킬 수 있습니다. 위험을 이해한 경우에만 시작하세요.</string>
+    <string name="builtin_custom_fps_warning">사전 설정이 아닌 주사율은 시작 실패 또는 카메라 하드웨어 손상을 일으킬 수 있습니다. 위험을 이해한 경우에만 시작하세요.
+    </string>
     <string name="invalid_builtin_custom_profile">시작하기 전에 유효한 사용자 지정 해상도와 FPS를 입력하세요.</string>
     <string name="invalid_port">1에서 65535 사이의 유효한 포트를 입력하세요.</string>
+    <string name="ports_must_be_unique">HTTP와 RTSP 포트는 서로 달라야 합니다.</string>
     <string name="preview_state_stream_stopped">스트림이 중지됨</string>
     <string name="preview_state_stream_stopped_body">로컬 미리보기에 프레임을 받으려면 먼저 스트림을 시작하세요.</string>
     <string name="preview_state_disabled">미리보기 비활성화됨</string>
@@ -146,16 +152,24 @@
     <string name="about_notice_libuvc_title">libuvc 라이선스</string>
     <string name="about_notice_type_project">프로젝트</string>
     <string name="about_notice_type_library">라이브러리</string>
+    <string name="about_bundled_subtree">포함된 소스 하위 트리</string>
+    <string name="about_libusb_description">앱 런타임에 연결되는 네이티브 USB 접근 계층입니다.</string>
+    <string name="about_libuvc_description">스트리밍 파이프라인에서 사용하는 네이티브 USB 카메라 캡처 계층입니다.</string>
+    <string name="about_view_license">라이선스 보기</string>
+    <string name="about_unknown_license">알 수 없음</string>
+    <string name="about_unspecified_version">지정되지 않음</string>
     <string name="about_loading">고지 불러오는 중</string>
     <string name="about_loading_body">포함된 라이선스 파일을 압축 해제하고 의존성 목록을 준비하는 중입니다.</string>
     <string name="about_open_source_notices_body">포함된 네이티브 구성 요소와 스캔된 Gradle 의존성을 함께 표시합니다.</string>
     <string name="about_source_unavailable">소스를 사용할 수 없음</string>
-    <string name="source_uvc">UVC</string>
+    <string name="source_uvc">USB 카메라</string>
     <string name="source_builtin">내장</string>
     <string name="filter_builtin_cameras">내장 카메라 필터링</string>
     <string name="filter_builtin_cameras_description">켜면 내장 카메라를 꺼 둔 상태로 카메라 목록에서 숨깁니다.</string>
     <string name="allow_builtin_custom_profiles">내장 카메라 사용자 지정 허용</string>
-    <string name="allow_builtin_custom_profiles_description">내장 카메라의 해상도와 FPS를 직접 입력할 수 있게 합니다. 기본값은 꺼짐이며, 끄면 기본 해상도와 FPS로 되돌립니다.</string>
+    <string name="allow_builtin_custom_profiles_description">내장 카메라의 해상도와 FPS를 직접 입력할 수 있게 합니다. 기본값은 꺼짐이며, 끄면 기본 해상도와
+        FPS로 되돌립니다.
+    </string>
     <string name="http_preview_url">HTTP 미리보기 URL</string>
     <string name="camera2_id">Camera2 ID</string>
     <string name="encoding_mode">인코딩 모드</string>
@@ -180,9 +194,6 @@
     <string name="zoom_ratio_format">줌 배율(%1$s)</string>
     <string name="zoom_range_format">범위: %1$s</string>
     <string name="torch">토치</string>
-    <string name="battery_optimization">배터리 최적화</string>
     <string name="ignored">제외됨</string>
     <string name="not_ignored">제외되지 않음</string>
-    <string name="ignore_battery_optimization">배터리 최적화 제외</string>
-    <string name="ignore_battery_optimization_hint">장시간 스트리밍 세션에 권장됩니다. 배터리 최적화가 켜져 있으면 Android가 카메라 캡처를 중지할 수 있습니다.</string>
 </resources>

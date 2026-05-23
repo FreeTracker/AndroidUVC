@@ -23,9 +23,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SettingsInputHdmi
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -70,19 +67,6 @@ fun rememberStatusTone(status: CameraUiStatus): StatusTone {
         CameraUiStatus.Locked -> StatusTone(colorScheme.errorContainer, colorScheme.onErrorContainer)
         CameraUiStatus.Discovered -> StatusTone(colorScheme.secondaryContainer, colorScheme.onSecondaryContainer)
     }
-}
-
-@Composable
-fun DrawerMetricChip(label: String, value: String) {
-    AssistChip(
-        onClick = {},
-        enabled = false,
-        label = { Text("$label $value") },
-        colors = AssistChipDefaults.assistChipColors(
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            disabledLabelColor = MaterialTheme.colorScheme.onSurface
-        )
-    )
 }
 
 @Composable
@@ -384,11 +368,6 @@ fun DrawerCameraItem(
         },
         selected = selected,
         onClick = onClick,
-        icon = { CameraStatusGlyph(status = item.status) },
-        badge = {
-            if (item.cameraIndex != null) {
-                Badge { Text(item.cameraIndex.toString()) }
-            }
-        }
+        icon = { CameraStatusGlyph(status = item.status) }
     )
 }

@@ -9,7 +9,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -25,6 +24,7 @@ import androidx.compose.runtime.setValue
 import net.d7z.net.oss.uvc.ui.model.StartGateUiState
 import net.d7z.net.oss.uvc.ui.screen.StartGateScreen
 import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
+import androidx.core.net.toUri
 
 class StartActivity : AppCompatActivity() {
 
@@ -47,26 +47,12 @@ class StartActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 1. 立即检查：如果权限都 OK，直接静默跳转，不加载 UI
-        if (allPermissionsGranted() && isIgnoringBatteryOptimizations() && allUsbPermissionsGranted()) {
-            startMainActivity()
-            return
-        }
-
         refreshUiState()
         setContent {
             CameraComposeTheme {
                 StartGateScreen(
                     state = uiState,
-                    onContinue = {
-                        if (!allPermissionsGranted()) {
-                            requestRuntimePermissions()
-                        } else if (!isIgnoringBatteryOptimizations()) {
-                            requestIgnoreBatteryOptimizations()
-                        } else {
-                            showUsbPermissionDialog()
-                        }
-                    },
+                    onContinue = ::advancePermissionFlow,
                     onDismissUsbPermissionDialog = {
                         shouldShowUsbPermissionDialog = false
                         refreshUiState()
@@ -115,7 +101,7 @@ class StartActivity : AppCompatActivity() {
     }
 
     private fun allUsbPermissionsGranted(): Boolean {
-        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val usbManager = getSystemService(USB_SERVICE) as UsbManager
         val uvcDevices = getUvcDevices()
         if (uvcDevices.isEmpty()) return true
         return uvcDevices.all { usbManager.hasPermission(it) }
@@ -139,7 +125,7 @@ class StartActivity : AppCompatActivity() {
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         return powerManager.isIgnoringBatteryOptimizations(packageName)
     }
 
@@ -152,7 +138,7 @@ class StartActivity : AppCompatActivity() {
             startActivity(
                 Intent(
                     Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:$packageName")
+                    "package:$packageName".toUri()
                 )
             )
         } catch (e: Exception) {
@@ -162,7 +148,7 @@ class StartActivity : AppCompatActivity() {
     }
 
     private fun requestUsbPermissions() {
-        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val usbManager = getSystemService(USB_SERVICE) as UsbManager
         val uvcDevices = getUvcDevices()
         val firstUnauthorized = uvcDevices.find { !usbManager.hasPermission(it) }
 
@@ -190,7 +176,7 @@ class StartActivity : AppCompatActivity() {
     }
 
     private fun getUvcDevices(): List<UsbDevice> {
-        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val usbManager = getSystemService(USB_SERVICE) as UsbManager
         return usbManager.deviceList.values.filter { device ->
             (0 until device.interfaceCount).any { i ->
                 val intf = device.getInterface(i)
@@ -203,15 +189,7 @@ class StartActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_CODE_PERMISSIONS) {
             refreshUiState()
-            if (allPermissionsGranted()) {
-                if (!isIgnoringBatteryOptimizations()) {
-                    requestIgnoreBatteryOptimizations()
-                } else if (allUsbPermissionsGranted()) {
-                    startMainActivity()
-                } else {
-                    showUsbPermissionDialog()
-                }
-            }
+            checkAllAndNavigate()
         }
     }
 
@@ -230,6 +208,15 @@ class StartActivity : AppCompatActivity() {
             requestingUsb = isRequestingUsb,
             showUsbPermissionDialog = shouldShowUsbPermissionDialog
         )
+    }
+
+    private fun advancePermissionFlow() {
+        when {
+            !allPermissionsGranted() -> requestRuntimePermissions()
+            !isIgnoringBatteryOptimizations() -> requestIgnoreBatteryOptimizations()
+            !allUsbPermissionsGranted() -> showUsbPermissionDialog()
+            else -> startMainActivity()
+        }
     }
 
     private fun showUsbPermissionDialog() {

@@ -80,6 +80,13 @@ fun AboutScreen(
     onOpenLibraryLicense: (title: String, text: String, sourceUrl: String, noticeType: String) -> Unit
 ) {
     val context = LocalContext.current
+    val libraryNoticeType = stringResource(R.string.about_notice_type_library)
+    val bundledSubtreeVersion = stringResource(R.string.about_bundled_subtree)
+    val libusbDescription = stringResource(R.string.about_libusb_description)
+    val libuvcDescription = stringResource(R.string.about_libuvc_description)
+    val viewLicenseAction = stringResource(R.string.about_view_license)
+    val unknownLicense = stringResource(R.string.about_unknown_license)
+    val unspecifiedVersion = stringResource(R.string.about_unspecified_version)
     val versionLabel = remember(context) {
         val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.packageManager.getPackageInfo(
@@ -100,35 +107,47 @@ fun AboutScreen(
         "$versionName ($versionCode)"
     }
     val aboutLibraries by produceLibraries()
-    val manualEntries = remember(noticePayloads) {
+    val manualEntries = remember(
+        noticePayloads,
+        bundledSubtreeVersion,
+        libusbDescription,
+        libuvcDescription,
+        viewLicenseAction
+    ) {
         noticePayloads?.let {
             listOf(
                 LicenseListEntry(
                     id = "manual:libusb",
                     name = "libusb",
-                    version = "bundled subtree",
-                    description = "Native USB access layer linked into the application runtime.",
+                    version = bundledSubtreeVersion,
+                    description = libusbDescription,
                     licenseLabel = "LGPL-2.1",
                     sourceUrl = "https://libusb.info",
                     noticeText = it.libusbNoticeText,
-                    actionLabel = "View License"
+                    actionLabel = viewLicenseAction
                 ),
                 LicenseListEntry(
                     id = "manual:libuvc",
                     name = "libuvc",
-                    version = "bundled subtree",
-                    description = "Native UVC capture layer used by the streaming pipeline.",
+                    version = bundledSubtreeVersion,
+                    description = libuvcDescription,
                     licenseLabel = "BSD",
                     sourceUrl = "https://github.com/libuvc/libuvc",
                     noticeText = it.libuvcLicenseText,
-                    actionLabel = "View License"
+                    actionLabel = viewLicenseAction
                 )
             )
         }.orEmpty()
     }
-    val scannedEntries = remember(aboutLibraries) {
+    val scannedEntries = remember(aboutLibraries, viewLicenseAction, unknownLicense, unspecifiedVersion) {
         aboutLibraries?.libraries
-            ?.mapNotNull { it.toLicenseListEntry() }
+            ?.mapNotNull {
+                it.toLicenseListEntry(
+                    viewLicenseAction = viewLicenseAction,
+                    unknownLicense = unknownLicense,
+                    unspecifiedVersion = unspecifiedVersion
+                )
+            }
             .orEmpty()
     }
     val allEntries = remember(manualEntries, scannedEntries) {
@@ -207,7 +226,7 @@ fun AboutScreen(
                                 entry.name,
                                 entry.noticeText,
                                 entry.sourceUrl,
-                                context.getString(R.string.about_notice_type_library)
+                                libraryNoticeType
                             )
                         }
                     )
@@ -252,19 +271,23 @@ fun AboutScreen(
     }
 }
 
-private fun Library.toLicenseListEntry(): LicenseListEntry? {
+private fun Library.toLicenseListEntry(
+    viewLicenseAction: String,
+    unknownLicense: String,
+    unspecifiedVersion: String
+): LicenseListEntry? {
     val noticeText = strippedLicenseContent.takeIf { it.isNotBlank() } ?: return null
-    val licenseLabel = licenses.joinToString(", ") { it.spdxId ?: it.name }.ifBlank { "Unknown" }
+    val licenseLabel = licenses.joinToString(", ") { it.spdxId ?: it.name }.ifBlank { unknownLicense }
     val sourceUrl = scm?.url ?: website ?: licenses.firstOrNull()?.url.orEmpty()
     return LicenseListEntry(
         id = artifactId,
         name = name,
-        version = artifactVersion ?: "unspecified",
+        version = artifactVersion ?: unspecifiedVersion,
         description = description,
         licenseLabel = licenseLabel,
         sourceUrl = sourceUrl,
         noticeText = noticeText,
-        actionLabel = "View License"
+        actionLabel = viewLicenseAction
     )
 }
 

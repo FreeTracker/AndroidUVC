@@ -1,6 +1,5 @@
 package net.d7z.net.oss.uvc.ui.screen
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +12,9 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Badge
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,22 +25,18 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.d7z.net.oss.uvc.R
 import net.d7z.net.oss.uvc.ui.component.DrawerCameraItem
-import net.d7z.net.oss.uvc.ui.component.DrawerMetricChip
 import net.d7z.net.oss.uvc.ui.component.PreviewHeroCard
 import net.d7z.net.oss.uvc.ui.model.CameraUiStatus
 import net.d7z.net.oss.uvc.ui.model.Destination
@@ -59,11 +52,12 @@ fun MainScreen(
     val drawerState = rememberDrawerState(initialValue = androidx.compose.material3.DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val selectedName = (state.currentDestination as? Destination.Camera)?.streamKey
-    val onHome = state.currentDestination == Destination.Home
     val cameraDetail = state.cameraDetail
+    val selectedCameraItem = state.cameraNavItems.firstOrNull { it.streamKey == selectedName }
 
     val (heroTitle, heroSubtitle) = when {
-        cameraDetail == null -> "" to ""
+        cameraDetail == null -> (selectedCameraItem?.title ?: stringResource(R.string.camera_pending)) to
+                (selectedCameraItem?.subtitle ?: stringResource(R.string.camera_pending_description))
         !cameraDetail.isStreaming -> stringResource(R.string.preview_state_stream_stopped) to
                 stringResource(R.string.preview_state_stream_stopped_body)
         !cameraDetail.previewSupported -> stringResource(R.string.preview_not_supported) to
@@ -75,9 +69,16 @@ fun MainScreen(
         else -> cameraDetail.title to cameraDetail.subtitle
     }
     val previewStatus = when {
-        cameraDetail == null -> CameraUiStatus.Discovered
+        cameraDetail == null -> selectedCameraItem?.status ?: CameraUiStatus.Discovered
         cameraDetail.isStreaming -> CameraUiStatus.Streaming
         else -> cameraDetail.status
+    }
+    val toolbarTitle = if (state.currentDestination == Destination.Home) {
+        stringResource(R.string.home)
+    } else {
+        cameraDetail?.takeIf { it.streamKey == selectedName }?.title
+            ?: selectedCameraItem?.title
+            ?: stringResource(R.string.camera_generic)
     }
 
     ModalNavigationDrawer(
@@ -90,16 +91,28 @@ fun MainScreen(
                 DrawerPanel(
                     state = state,
                     onHomeSelected = {
-                        callbacks.onSelectHome()
-                        scope.launch { drawerState.close() }
+                        scope.launch {
+                            drawerState.close()
+                            callbacks.onSelectHome()
+                        }
                     },
                     onCameraSelected = { streamKey ->
-                        callbacks.onSelectCamera(streamKey)
-                        scope.launch { drawerState.close() }
+                        scope.launch {
+                            drawerState.close()
+                            callbacks.onSelectCamera(streamKey)
+                        }
+                    },
+                    onSettingsSelected = {
+                        scope.launch {
+                            drawerState.close()
+                            callbacks.onOpenSettings()
+                        }
                     },
                     onAboutSelected = {
-                        callbacks.onOpenAbout()
-                        scope.launch { drawerState.close() }
+                        scope.launch {
+                            drawerState.close()
+                            callbacks.onOpenAbout()
+                        }
                     }
                 )
             }
@@ -108,10 +121,9 @@ fun MainScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                CenterAlignedTopAppBar(
+                TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                         navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                         actionIconContentColor = MaterialTheme.colorScheme.onSurface
@@ -125,20 +137,12 @@ fun MainScreen(
                         }
                     },
                     title = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(R.string.app_title_short), fontFamily = FontFamily.Serif)
-                            Text(
-                                text = if (state.currentDestination == Destination.Home) {
-                                    stringResource(R.string.home_status_overview)
-                                } else {
-                                    state.previewSubtitle
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = toolbarTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     actions = {
                         IconButton(onClick = callbacks.onRefresh) {
@@ -155,22 +159,6 @@ fun MainScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (!onHome) {
-                    PreviewHeroCard(
-                        bitmap = state.previewBitmap,
-                        cardTitle = state.previewTitle,
-                        cardSubtitle = state.previewSubtitle,
-                        heroTitle = heroTitle,
-                        heroSubtitle = heroSubtitle,
-                        status = previewStatus,
-                        previewEnabled = state.cameraDetail?.isPreviewEnabled == true,
-                        showPreviewControl = state.cameraDetail?.previewSupported == true,
-                        onTogglePreview = {
-                            state.cameraDetail?.let { callbacks.onTogglePreview(!it.isPreviewEnabled) }
-                        }
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -187,23 +175,23 @@ fun MainScreen(
                             selectedName = selectedName,
                             state = state,
                             callbacks = callbacks,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            previewContent = {
+                                PreviewHeroCard(
+                                    bitmap = state.previewBitmap,
+                                    cardTitle = cameraDetail?.title ?: selectedCameraItem?.title.orEmpty(),
+                                    cardSubtitle = cameraDetail?.subtitle ?: selectedCameraItem?.subtitle.orEmpty(),
+                                    heroTitle = heroTitle,
+                                    heroSubtitle = heroSubtitle,
+                                    status = previewStatus,
+                                    previewEnabled = state.cameraDetail?.isPreviewEnabled == true,
+                                    showPreviewControl = state.cameraDetail?.previewSupported == true,
+                                    onTogglePreview = {
+                                        state.cameraDetail?.let { callbacks.onTogglePreview(!it.isPreviewEnabled) }
+                                    }
+                                )
+                            }
                         )
-                    }
-
-                    if (state.isCameraDetailLoading && state.currentDestination is Destination.Camera) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
-                            )
-                        }
                     }
                 }
             }
@@ -216,6 +204,7 @@ private fun DrawerPanel(
     state: MainUiState,
     onHomeSelected: () -> Unit,
     onCameraSelected: (String) -> Unit,
+    onSettingsSelected: () -> Unit,
     onAboutSelected: () -> Unit
 ) {
     Column(
@@ -224,38 +213,11 @@ private fun DrawerPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.control_deck),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Serif
-                )
-                Text(
-                    stringResource(R.string.drawer_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                )
-                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DrawerMetricChip(stringResource(R.string.connected_short), state.connectedCount.toString())
-                    DrawerMetricChip(stringResource(R.string.live_short), state.streamingCount.toString())
-                }
-            }
-        }
-
         NavigationDrawerItem(
             label = { Text(stringResource(R.string.home)) },
             selected = state.currentDestination == Destination.Home,
             onClick = onHomeSelected,
-            icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
-            badge = {
-                if (state.connectedCount > 0) {
-                    Badge { Text(state.connectedCount.toString()) }
-                }
-            }
+            icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) }
         )
 
         Text(
@@ -291,6 +253,13 @@ private fun DrawerPanel(
         }
 
         HorizontalDivider()
+
+        NavigationDrawerItem(
+            label = { Text(stringResource(R.string.settings)) },
+            selected = false,
+            onClick = onSettingsSelected,
+            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) }
+        )
 
         NavigationDrawerItem(
             label = { Text(stringResource(R.string.about)) },

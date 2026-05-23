@@ -2,10 +2,10 @@ package net.d7z.net.oss.uvc
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.net.toUri
 import net.d7z.net.oss.uvc.ui.screen.NoticeTextScreen
 import net.d7z.net.oss.uvc.ui.theme.CameraComposeTheme
 
@@ -29,7 +29,7 @@ class NoticeTextActivity : AppCompatActivity() {
                     onBack = ::finish,
                     onOpenSource = {
                         if (sourceUrl.isNotBlank()) {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sourceUrl)))
+                            startActivity(Intent(Intent.ACTION_VIEW, sourceUrl.toUri()))
                         }
                     }
                 )
