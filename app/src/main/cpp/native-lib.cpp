@@ -137,12 +137,15 @@ struct CameraContext {
             }
         }
 
-        if (java_buffer && env) {
-            env->DeleteGlobalRef(java_buffer);
-            java_buffer = nullptr;
+        {
+            std::lock_guard<std::recursive_mutex> lock(buffer_mutex);
+            if (java_buffer && env) {
+                env->DeleteGlobalRef(java_buffer);
+                java_buffer = nullptr;
+            }
+            buffer_ptr = nullptr;
+            buffer_capacity = 0;
         }
-        buffer_ptr = nullptr;
-        buffer_capacity = 0;
     }
 
     ~CameraContext() {
@@ -340,14 +343,15 @@ void clear_java_callback(JNIEnv *env) {
 void frame_callback(uvc_frame_t *frame, void *ptr) {
     CameraContext *ctx = (CameraContext*)ptr;
     ctx->frame_count++;
-    
+
     if (!ctx->buffer_ptr) return;
-    
+    if (frame->data_bytes == 0) return;
+
     {
         std::lock_guard<std::recursive_mutex> lock(ctx->buffer_mutex);
         if (ctx->cleaned_up || !ctx->buffer_ptr) return;
-        if (frame->data_bytes == 0 || static_cast<jlong>(frame->data_bytes) > ctx->buffer_capacity) {
-            LOGE("Native[%d]: Dropping oversized or empty frame (%zu > %lld)",
+        if (static_cast<jlong>(frame->data_bytes) > ctx->buffer_capacity) {
+            LOGE("Native[%d]: Dropping oversized frame (%zu > %lld)",
                  ctx->fd, frame->data_bytes, static_cast<long long>(ctx->buffer_capacity));
             return;
         }
@@ -395,12 +399,16 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_net_d7z_net_oss_uvc_UvcStreamingService_lockBuffer(JNIEnv *env, jobject thiz, jint fd) {
     auto ctx = get_camera_context(fd);
-    if (ctx) {
-        ctx->buffer_mutex.lock();
+    if (!ctx) return JNI_FALSE;
+    ctx->buffer_mutex.lock();
+    if (ctx->cleaned_up) {
+        ctx->buffer_mutex.unlock();
+        return JNI_FALSE;
     }
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -573,13 +581,12 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
     if (ctx->cleaned_up || !ctx->devh) return JNI_FALSE;
 
     uvc_stop_streaming(ctx->devh);
-    
-    // Unlock to allow UI detach (cleanup) while we afford hardware settle time
+
     uvc_lock.unlock();
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     uvc_lock.lock();
 
-    if (ctx->cleaned_up || !ctx->devh) return JNI_FALSE;
+    if (ctx->cleaned_up || !ctx->devh || !ctx->buffer_ptr) return JNI_FALSE;
 
     uvc_stream_ctrl_t ctrl;
     uvc_error_t res = negotiate_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps, requested_format);
@@ -589,7 +596,7 @@ Java_net_d7z_net_oss_uvc_UvcStreamingService_startUVC(JNIEnv *env, jobject thiz,
         uvc_lock.unlock();
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         uvc_lock.lock();
-        if (ctx->cleaned_up || !ctx->devh) return JNI_FALSE;
+        if (ctx->cleaned_up || !ctx->devh || !ctx->buffer_ptr) return JNI_FALSE;
         res = negotiate_stream_ctrl(ctx->devh, &ctrl, fd, width, height, fps, requested_format);
     }
 

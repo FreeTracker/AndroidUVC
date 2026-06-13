@@ -1232,7 +1232,7 @@ class UvcStreamingService : Service() {
     fun stopStreaming(fd: Int, onComplete: (() -> Unit)? = null) {
         Thread {
             val session = sessionsByFd[fd] ?: return@Thread
-            val shouldStop = synchronized(session.stateLock) {
+            val didStop = synchronized(session.stateLock) {
                 when (session.state) {
                     SessionState.STREAMING, SessionState.STARTING -> {
                         session.state = SessionState.STOPPING
@@ -1242,18 +1242,25 @@ class UvcStreamingService : Service() {
                     else -> false
                 }
             }
-            if (!shouldStop) {
+            if (!didStop) {
                 onComplete?.invoke()
                 return@Thread
             }
             onSessionsChangedListener?.invoke()
-            stopUVC(fd)
-            stopUvcTransport(session)
-            synchronized(session.stateLock) {
-                if (session.state == SessionState.STOPPING) session.state = SessionState.IDLE
+            val needsCleanup = synchronized(session.stateLock) {
+                if (session.state == SessionState.STOPPING) {
+                    stopUVC(fd)
+                    stopUvcTransport(session)
+                    session.state = SessionState.IDLE
+                    true
+                } else {
+                    false
+                }
             }
-            updateStatsAndNotificationAsync()
-            log("Cam ${session.index} stopped.")
+            if (needsCleanup) {
+                updateStatsAndNotificationAsync()
+                log("Cam ${session.index} stopped.")
+            }
             onSessionsChangedListener?.invoke()
             onComplete?.invoke()
         }.start()
@@ -1339,9 +1346,13 @@ class UvcStreamingService : Service() {
     @Suppress("unused")
     fun onFrameReady(fd: Int, size: Int, format: String, width: Int, height: Int) {
         val session = sessionsByFd[fd] ?: return
+        val isValid = synchronized(session.stateLock) {
+            session.state != SessionState.RELEASING && session.state != SessionState.IDLE
+        }
+        if (!isValid) return
         if (size <= 0 || size > session.buffer.capacity()) return
+        if (!lockBuffer(fd)) return
         val data = ByteArray(size)
-        lockBuffer(fd)
         try {
             session.buffer.rewind()
             session.buffer.get(data, 0, size)
@@ -2431,7 +2442,12 @@ class UvcStreamingService : Service() {
                         "SETUP" -> handleSetup(output, cSeq, request, socket)
                         "PLAY" -> handlePlay(output, cSeq, request)
                         "TEARDOWN" -> {
-                            request.sessionId()?.let { clientSessions.remove(it)?.close() }
+                            val sessionId = request.sessionId()
+                            if (sessionId != null) {
+                                val session = clientSessions.remove(sessionId)
+                                session?.close()
+                                session?.senderThread?.join(500)
+                            }
                             respond(output, cSeq)
                             break
                         }
@@ -3423,7 +3439,7 @@ class UvcStreamingService : Service() {
         }
     }
 
-    external fun lockBuffer(fd: Int)
+    external fun lockBuffer(fd: Int): Boolean
     external fun unlockBuffer(fd: Int)
     external fun attachServiceCallback()
     external fun detachServiceCallback()
