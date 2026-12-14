@@ -2552,28 +2552,37 @@ class UvcStreamingService : Service() {
         private fun startRtpSender(session: RtspClientSession) {
             if (session.senderThread?.isAlive == true) return
             session.senderThread = Thread({
-                while (session.active && running) {
-                    val source = rtspSource(session.streamKey)
-                    if (source?.isStreaming != true) break
-                    val accessUnit =
-                        source.hub.awaitNextAccessUnit(session.lastAccessUnitId, 1000) ?: continue
-                    session.lastAccessUnitId = accessUnit.id
-                    val payloads = packetizeRtp(accessUnit)
-                    payloads.forEach { payload ->
-                        val packet = buildRtpPacket(
-                            payload = payload.bytes,
-                            marker = payload.marker,
-                            sequenceNumber = session.sequenceNumber,
-                            timestamp = accessUnit.ptsUs * RTP_CLOCK_RATE / 1_000_000L,
-                            ssrc = session.ssrc
-                        )
-                        session.sequenceNumber = (session.sequenceNumber + 1) and 0xFFFF
-                        sendRtpPacket(session, packet)
-                        totalSentBytes.addAndGet(packet.size.toLong())
+                try {
+                    while (session.active && running) {
+                        val source = rtspSource(session.streamKey)
+                        if (source?.isStreaming != true) break
+                        val accessUnit =
+                            source.hub.awaitNextAccessUnit(session.lastAccessUnitId, 1000) ?: continue
+                        session.lastAccessUnitId = accessUnit.id
+                        val payloads = packetizeRtp(accessUnit)
+                        payloads.forEach { payload ->
+                            if (!session.active || !running) return@forEach
+                            val packet = buildRtpPacket(
+                                payload = payload.bytes,
+                                marker = payload.marker,
+                                sequenceNumber = session.sequenceNumber,
+                                timestamp = accessUnit.ptsUs * RTP_CLOCK_RATE / 1_000_000L,
+                                ssrc = session.ssrc
+                            )
+                            session.sequenceNumber = (session.sequenceNumber + 1) and 0xFFFF
+                            sendRtpPacket(session, packet)
+                            totalSentBytes.addAndGet(packet.size.toLong())
+                        }
                     }
+                } catch (_: java.net.SocketException) {
+                    // Client disconnected; end this RTSP session without crashing the service.
+                } catch (e: java.io.IOException) {
+                    // A failed client connection must not crash the streaming service.
+                    android.util.Log.w("UvcStreamingService", "RTSP client disconnected", e)
+                } finally {
+                    session.close()
+                    clientSessions.remove(session.id, session)
                 }
-                session.close()
-                clientSessions.remove(session.id)
             }, "rtsp-rtp-${session.streamKey}").apply {
                 isDaemon = true
                 start()
